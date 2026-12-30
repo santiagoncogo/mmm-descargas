@@ -1,0 +1,100 @@
+name: Verificar y distribuir los tres instaladores de MMM 1.6.17
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/publicar1617.yml"]
+permissions:
+  contents: write
+jobs:
+  verificaciones:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Comprobar integridad y publicar la entrega
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = santiagoncogo/mmm-descargas
+          fragmentos(){
+            rm -f archivo
+            for parte in "$@"; do
+              gh api "repos/$GH_REPO/git/blobs/$parte" -H 'Accept: application/vnd.github.raw+json' > tramo
+              test "$(git hash-object tramo)" = "$parte"
+              cat tramo >> archivo
+            done
+          }
+          cat > recuperar.py <<'PY'
+          from pathlib import Path
+          import sys,zlib,struct
+          old,delta,target=sys.argv[1:]
+          prev=Path(old).read_bytes()
+          data=zlib.decompress(Path(delta).read_bytes())
+          i=0
+          with open(target,'wb') as out:
+           while i<len(data):
+            n,j,count=struct.unpack_from('<III',data,i)
+            i+=12
+            out.write(data[i:i+n])
+            out.write(prev[j:j+count])
+            i+=n
+          assert i==len(data)
+          PY
+          fragmentos 600af88b103dd165865b3c10d08627db6a785b17
+          curl -q -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/v1.6.15/MMM-Guinea-Ecuatorial-1.6.15-Android.apk" -o anterior
+          echo "1b492547e8c2e11d4399d7e4d19c1b3f64736faa8965f335e58e61501255e499  anterior" | sha256sum -c -
+          python3 recuperar.py anterior archivo MMM-Guinea-Ecuatorial-Android.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs MMM-Guinea-Ecuatorial-Android.apk |grep -F "certificate SHA-256 digest: 707dfaeca928f54740ec33b34892e4108432984934e39594e1e7b199985ece6a"
+          echo "0c74cfc8e3b4b610019236615dfad5ffd813a44abe9dc2f9c92d19f24acc763d  MMM-Guinea-Ecuatorial-Android.apk" |sha256sum -c -
+          fragmentos e4d375d916572ada3c17c720f5b536de941f9962
+          curl -q -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/v1.6.15/MMM-Guinea-Ecuatorial-1.6.15-Android-TV.apk" -o anterior
+          echo "e5529aa7b2a68da2216d9fa1c28ad3b001d96101fecc114f9310093041a991e0  anterior" | sha256sum -c -
+          python3 recuperar.py anterior archivo MMM-Guinea-Ecuatorial-Google-TV.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs MMM-Guinea-Ecuatorial-Google-TV.apk |grep -F "certificate SHA-256 digest: 707dfaeca928f54740ec33b34892e4108432984934e39594e1e7b199985ece6a"
+          echo "fe6dcb9d0c79fb38fbae889cee5a263998d39dcd294e5179d116350ea4558fcf  MMM-Guinea-Ecuatorial-Google-TV.apk" |sha256sum -c -
+          fragmentos 52f6f9dd537a27383dabcf35ce093b05e2f23a93 bad96ea8671d5b8a993dd9efa1d6f129543e15f7 b1483f69697839b891fc82d5ff28216de9ba731a 1cf15004bb130fabc28da890cbbd57cf70357403 f56f82501050d549aa01c2933ecfe59dabb972d9 271cfca57174acd9a924e1b24b9dd14f76134c99 228609445e05c31ecbc81f946aab4a5e2c666058 394d567577c72f84ec6310e3f24c97a9a2e70552 89f9bb95131569d5714580d8439359ea2f26428d b19f578294984d0a45b9cc18e9b6fa7b3bc222cd 5b827cf32fcc407d26b2daaadd44b04687cead1a d355c84ce0606e47696ae962a5632c97341cc370 0cbf3a20f5c47ce9193ed4d971196575e260a2c5 b65b06ee815323aac3c3cb1de0f3801568393dfb c180f808003ea23afcb0eb4bb4998d2b342c91f5 91cfe13d23682a4d0b25ad35e01009e72c8bde8f dd44ed4c3db5de1b90d344eb0614824a2c1d38d5 e2af423baa45ebf246ac544ba6d37f5f91dae996 0d7973a97eda55503430b3c482435b4f93e3a718
+          mv archivo MMM-Guinea-Ecuatorial-Windows.exe
+          echo "2423b6882380d80af7f5c481339cb7fb2b30af98e0ffbffdbc5a4d441893a450  MMM-Guinea-Ecuatorial-Windows.exe" |sha256sum -c -
+          cat > notas.md <<'EOF'
+          30 de diciembre de 2026 · MMM Guinea Ecuatorial
+          
+          Bienvenida con fotografías institucionales y registro con opciones de privacidad. Nueva sección Miembros, mejoras en la cabecera y en Galería. Controles de administración y avisos por categoría.
+          
+          Android 7 o posterior. El archivo Google TV sirve también para Android TV con mando. En Windows 10 u 11 x64 se requiere WebView2. Actualiza desde la edición de tu dispositivo sin desinstalar. Windows puede mostrar un aviso de editor desconocido.
+          
+          - MMM-Guinea-Ecuatorial-Android.apk · 89202347 bytes · SHA-256 0c74cfc8e3b4b610019236615dfad5ffd813a44abe9dc2f9c92d19f24acc763d
+          - MMM-Guinea-Ecuatorial-Google-TV.apk · 89198455 bytes · SHA-256 fe6dcb9d0c79fb38fbae889cee5a263998d39dcd294e5179d116350ea4558fcf
+          - MMM-Guinea-Ecuatorial-Windows.exe · 121966171 bytes · SHA-256 2423b6882380d80af7f5c481339cb7fb2b30af98e0ffbffdbc5a4d441893a450
+          EOF
+          if ! gh release view v1.6.17 > /dev/null 2>&1; then
+            gh release create v1.6.17 MMM-Guinea-Ecuatorial-* --latest --target "$GITHUB_SHA" --title 'MMM Guinea Ecuatorial 1.6.17' --notes-file notas.md
+          fi
+          for archivo in MMM-Guinea-Ecuatorial-*; do
+            for ruta in download/v1.6.17 latest/download; do
+              curl -q -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/$ruta/$archivo" -o verificado
+              cmp "$archivo" verificado
+              echo "Descarga pública confirmada $ruta $archivo"
+            done
+          done
+  windows:
+    needs: verificaciones
+    permissions: {}
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - name: Verificar las descargas públicas en Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $hashes=@{
+            'MMM-Guinea-Ecuatorial-Android.apk'='0c74cfc8e3b4b610019236615dfad5ffd813a44abe9dc2f9c92d19f24acc763d'
+            'MMM-Guinea-Ecuatorial-Google-TV.apk'='fe6dcb9d0c79fb38fbae889cee5a263998d39dcd294e5179d116350ea4558fcf'
+            'MMM-Guinea-Ecuatorial-Windows.exe'='2423b6882380d80af7f5c481339cb7fb2b30af98e0ffbffdbc5a4d441893a450'
+          }
+          foreach($item in $hashes.GetEnumerator()){
+            curl.exe -q -fsSL --retry 4 --retry-all-errors ("https://github.com/santiagoncogo/mmm-descargas/releases/latest/download/"+$item.Key) -o $item.Key
+            if($LASTEXITCODE -or (Get-FileHash $item.Key).Hash -ne $item.Value){throw $item.Key}
+            Write-Host "Correcto" $item.Key
+          }
