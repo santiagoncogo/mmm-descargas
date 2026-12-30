@@ -1,0 +1,67 @@
+name: Verificar y distribuir los tres instaladores de MMM 1.6.15
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/publicar1615.yml"]
+permissions:
+  contents: write
+jobs:
+  verificaciones:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Comprobar integridad y publicar la entrega
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = santiagoncogo/mmm-descargas
+          fragmentos(){
+            rm -f archivo
+            for parte in "$@"; do
+              gh api "repos/$GH_REPO/git/blobs/$parte" -H 'Accept: application/vnd.github.raw+json' > tramo
+              test "$(git hash-object tramo)" = "$parte"
+              cat tramo >> archivo
+            done
+          }
+          cat > recuperar.py <<'PY'
+          from pathlib import Path
+          import sys,zlib,struct
+          old,delta,target=sys.argv[1:]
+          prev=Path(old).read_bytes()
+          data=zlib.decompress(Path(delta).read_bytes())
+          i=0
+          with open(target,'wb') as out:
+           while i<len(data):
+            n,j,count=struct.unpack_from('<III',data,i)
+            i+=12
+            out.write(data[i:i+n])
+            out.write(prev[j:j+count])
+            i+=n
+          assert i==len(data)
+          PY
+          fragmentos 0347a97766d80c9048041e44447e11b6db51ae1b
+          curl -q -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/v1.6.14/MMM-Guinea-Ecuatorial-1.6.14-Android.apk" -o anterior
+          echo "37c82313a48fbb4188edaa3372a4c568c63bc814586fb562df71f839df6854d4  anterior" | sha256sum -c -
+          python3 recuperar.py anterior archivo MMM-Guinea-Ecuatorial-1.6.15-Android.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs MMM-Guinea-Ecuatorial-1.6.15-Android.apk |grep -F "certificate SHA-256 digest: 707dfaeca928f54740ec33b34892e4108432984934e39594e1e7b199985ece6a"
+          echo "1b492547e8c2e11d4399d7e4d19c1b3f64736faa8965f335e58e61501255e499  MMM-Guinea-Ecuatorial-1.6.15-Android.apk" |sha256sum -c -
+          fragmentos 92c5334eb679f551fc084f378728a88b4bcaebed
+          curl -q -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/v1.6.14/MMM-Guinea-Ecuatorial-1.6.14-Android-TV.apk" -o anterior
+          echo "42a2b4cd71638b16a7b0fa3cfbfb434069061e60decf3feac7e55cc44ceebc69  anterior" | sha256sum -c -
+          python3 recuperar.py anterior archivo MMM-Guinea-Ecuatorial-1.6.15-Android-TV.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs MMM-Guinea-Ecuatorial-1.6.15-Android-TV.apk |grep -F "certificate SHA-256 digest: 707dfaeca928f54740ec33b34892e4108432984934e39594e1e7b199985ece6a"
+          echo "e5529aa7b2a68da2216d9fa1c28ad3b001d96101fecc114f9310093041a991e0  MMM-Guinea-Ecuatorial-1.6.15-Android-TV.apk" |sha256sum -c -
+          fragmentos a90ec26f27d8dc0a4640abb8eee347462ad82aea c1885802fe74f61080df3bcd7c8a367fe73b55e2 4d36a6129c3df9a2e77e439b2913e4a847cc2f98 b8a5005b0011e4be2f93d7b73605bdcdc11a9b79 967d42f2a410e0bba1e94edd9b5b6ebcb12345e8 c662740a89f1f8e2095adec521fca5a7f096fcbd be724517254f4cb4dc833aa260b7bc4bbe77b189 bd0e259b083ae8ae021e982d80cff13da739f538 042e6efda089f01de443e47ff8659b665d580bb6 479d0f3cf99c8326a5105ff084de51235e5aaebd b5340e22f0009aad36b47e9eee18688dc166145e 9d021ea7320d9e11081ed1a3405f0017c666ec30 ae77343f90df515ea811392ec4ce4d3772d86aed 22188adb684e0ce51a4c5cfd7f1bb3d1cedadf65 fe40107dcb2d9458852aba2059467717d838bf26 afd5767bb6762f1cbdf5e46500b1a3dade96f795 a127699a13d3dea8d6e387d4d5a8a2274c187708
+          mv archivo MMM-Guinea-Ecuatorial-1.6.15-Setup-x64.exe
+          echo "b2fda390ad42d0f80b7f099ae0561ecc35f0ffb935dbb5c17b88b4dae319948c  MMM-Guinea-Ecuatorial-1.6.15-Setup-x64.exe" |sha256sum -c -
+          if ! gh release view v1.6.15 > /dev/null 2>&1; then
+            gh release create v1.6.15 MMM-Guinea-Ecuatorial-1.6.15-* --target "$GITHUB_SHA" --title 'MMM Guinea Ecuatorial 1.6.15' --notes 'Elige Android para teléfono, Android TV para Android TV o Google TV, o Setup x64 para instalar en Windows. Actualiza sobre la edición correspondiente a tu dispositivo.'
+          fi
+          for archivo in MMM-Guinea-Ecuatorial-1.6.15-*; do
+            curl -q -fsSL --retry 4 "https://github.com/$GH_REPO/releases/download/v1.6.15/$archivo" -o verificado
+            cmp "$archivo" verificado
+            echo "Descarga pública confirmada $archivo"
+          done
