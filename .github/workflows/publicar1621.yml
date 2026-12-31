@@ -1,0 +1,267 @@
+name: Verificar y distribuir los tres instaladores de MMM 1.6.21
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/publicar1621.yml"]
+permissions: {}
+concurrency:
+  group: mmm-1621
+  cancel-in-progress: false
+jobs:
+  verificaciones:
+    if: github.repository == 'santiagoncogo/mmm-descargas' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Comprobar las firmas y publicar los tres instaladores
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = santiagoncogo/mmm-descargas
+          fragmentos(){
+            : > archivo
+            for parte in "$@"; do
+              gh api "repos/$GH_REPO/git/blobs/$parte" -H 'Accept: application/vnd.github.raw+json' > tramo
+              test "$(git hash-object tramo)" = "$parte"
+              cat tramo >> archivo
+            done
+          }
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$bt/apksigner" ]]; then
+            bt=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)")
+          fi
+          test -x "$bt/apksigner" && test -x "$bt/aapt2"
+          cat > recuperar.py <<'PY'
+          def recover(prev, patch, size):
+              import zlib, struct
+              data = zlib.decompress(patch)
+              out = bytearray()
+              i = 0
+              while i < len(data):
+                  literal, start, length = struct.unpack_from('<III',data,i)
+                  i += 12
+                  if i + literal > len(data) or start + length > len(prev) or len(out) + literal + length > size:
+                      raise ValueError('Referencia fuera de los límites del archivo')
+                  out.extend(memoryview(data)[i:i+literal])
+                  out.extend(memoryview(prev)[start:start+length])
+                  i += literal
+              if len(out) != size:
+                  raise ValueError('Tamaño distinto al esperado')
+              return out
+
+          from pathlib import Path
+          import sys
+          old, diff, target, size = sys.argv[1:]
+          Path(target).write_bytes(recover(Path(old).read_bytes(),Path(diff).read_bytes(),int(size)))
+          PY
+          fragmentos 6f09040d2093fda137844925e1e3fc752ceded2a
+          echo "6c88464a1f21c0d51656d48b14ea55154782a73cd6138fd0623de39bf8f0a337  archivo" | sha256sum -c -
+          curl -q -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/download/v1.6.20/MMM-Guinea-Ecuatorial-Android.apk" -o anterior
+          echo "3dc2a9453abbe3fd03a2e5aa10a41ef4aa92196e163eb8760a77ef6045669454  anterior" | sha256sum -c -
+          python3 recuperar.py anterior archivo MMM-Guinea-Ecuatorial-Android.apk 89309786
+          echo "47dd69a9a4f5b5c7d25763bee8044a8d3a21a4a2f84b828943a33d323654d895  MMM-Guinea-Ecuatorial-Android.apk" | sha256sum -c -
+          "$bt/apksigner" verify --print-certs MMM-Guinea-Ecuatorial-Android.apk > firmas
+          test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' firmas)" = 1
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 707dfaeca928f54740ec33b34892e4108432984934e39594e1e7b199985ece6a' firmas
+          "$bt/aapt2" dump badging MMM-Guinea-Ecuatorial-Android.apk > datos
+          grep -F "package: name='gq.mmm.portal' versionCode='10621' versionName='1.6.21'" datos
+          fragmentos 5353cbaa76cbc8c172d894bafddd9e9499ab9f1e
+          echo "5b32bf9abde9a412929991e6519a98770c6c39ca92f4ff2a09529b8a90e2da64  archivo" | sha256sum -c -
+          curl -q -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/download/v1.6.20/MMM-Guinea-Ecuatorial-Google-TV.apk" -o anterior
+          echo "2c6147e48e4b04ead28e15785feac87ddae271d7bb7c022e8a5e193541224ac7  anterior" | sha256sum -c -
+          python3 recuperar.py anterior archivo MMM-Guinea-Ecuatorial-Google-TV.apk 89305894
+          echo "62d0291b053937941df807d6f69f71d6f1b69f6d6d45416975a35be6b7dde3e9  MMM-Guinea-Ecuatorial-Google-TV.apk" | sha256sum -c -
+          "$bt/apksigner" verify --print-certs MMM-Guinea-Ecuatorial-Google-TV.apk > firmas
+          test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' firmas)" = 1
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 707dfaeca928f54740ec33b34892e4108432984934e39594e1e7b199985ece6a' firmas
+          "$bt/aapt2" dump badging MMM-Guinea-Ecuatorial-Google-TV.apk > datos
+          grep -F "package: name='gq.mmm.portal' versionCode='10621' versionName='1.6.21'" datos
+          fragmentos 41f90804dde6a80605062bd456a63a055433ed57 9a31f72ec71792ebc8bf0d5b634df54b528b77f9 162e9d2aeef849ec022497b1cd09933963058cd1 9718336e471cb76d2ed08eb5ca1d1615056c05e1 68eb6cf5e69c6343ba53730774082a453832717e 1c1b1f2b1b1ba8ab9f2c0ca15bedc3d3c7759dd6 863a29e283fe45b0443017d93df358c0b02289ae 2eac224afc1622c177f39e3b183f3785fb06f097 c6a9b10201c3501efc45393d48ff8b85beda0256 1409d1368b52bd70d8faad0881ae97cbcd896a65 60d400585212e09ba4e5b14cd54ddc69eb94bdf7 faa4f7fbf40c7311864f90ca7630a8b64c71a23d a19896a2e902eec80667b7078c769e1a909a197d 293a79e37a0ec6494b22d64f4fe13707a25f20d1 fa1ff7798b2b9e8e61474330d46a41cadaf13ebf 545d5152106c29e4de9fa00fa04bccc0851434d4 711d7de5bd516149c9f0ffe3866b578f5bbee32b 45106a1fcef81569627847b1da7d8e7df52c6dcc 822f46fa9fb692671e58821dbcb4ba0d608a11f8 2c0f7babb362d442c6101c23382395a7cec1760e a10f6216d337e2dc0fc1df9a88c577217256298d
+          echo "b78010c2978d3e892c75cb872ccd77ddc594b96f7c2e14dc7df6cabe1e375058  archivo" | sha256sum -c -
+          mv archivo MMM-Guinea-Ecuatorial-Windows.exe
+          cat > notas.md <<'EOF'
+          MMM Guinea Ecuatorial · 1.6.21
+
+          Mejoras en el directorio, las conversaciones, los avisos personales, el orden de Actualidad y la reproducción multimedia.
+
+          Para teléfonos, utiliza Android. La APK Google TV también sirve para Android TV. Instala la misma variante que ya utilizas. La edición de Windows requiere Windows 10 u 11 compatible con x64 y WebView2. Puede aparecer un aviso de editor desconocido.
+
+          - MMM-Guinea-Ecuatorial-Android.apk · 89309786 bytes · SHA-256 47dd69a9a4f5b5c7d25763bee8044a8d3a21a4a2f84b828943a33d323654d895
+          - MMM-Guinea-Ecuatorial-Google-TV.apk · 89305894 bytes · SHA-256 62d0291b053937941df807d6f69f71d6f1b69f6d6d45416975a35be6b7dde3e9
+          - MMM-Guinea-Ecuatorial-Windows.exe · 122042853 bytes · SHA-256 b78010c2978d3e892c75cb872ccd77ddc594b96f7c2e14dc7df6cabe1e375058
+          EOF
+          if ! gh release view v1.6.21 >/dev/null 2>&1; then
+            gh release create v1.6.21 MMM-Guinea-Ecuatorial-Android.apk MMM-Guinea-Ecuatorial-Google-TV.apk MMM-Guinea-Ecuatorial-Windows.exe --latest --target "$GITHUB_SHA" --title 'MMM Guinea Ecuatorial 1.6.21' --notes-file notas.md
+          fi
+          gh release view v1.6.21 --json assets --jq '.assets[].name' | sort > publicados
+          printf '%s\n' MMM-Guinea-Ecuatorial-Android.apk MMM-Guinea-Ecuatorial-Google-TV.apk MMM-Guinea-Ecuatorial-Windows.exe | sort > previstos
+          cmp previstos publicados
+          for binario in MMM-Guinea-Ecuatorial-Android.apk MMM-Guinea-Ecuatorial-Google-TV.apk MMM-Guinea-Ecuatorial-Windows.exe; do
+            for ruta in download/v1.6.21 latest/download; do
+              curl -q -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/$ruta/$binario" -o verificado
+              cmp "$binario" verificado
+              echo "Descarga pública confirmada $ruta $binario"
+            done
+          done
+  windows11:
+    name: Windows 11 ARM64 · instalación x64, arranque y acceso externo
+    needs: verificaciones
+    if: github.repository == 'santiagoncogo/mmm-descargas' && github.event.repository.private == false
+    runs-on: windows-11-arm
+    permissions: {}
+    timeout-minutes: 14
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Comprobar Windows 11 y verificar la descarga pública
+        id: plataforma
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+          $os = Get-CimInstance -ClassName Win32_OperatingSystem
+          $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          if ($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000 -or
+              $os.Caption -notmatch 'Windows 11\b' -or $arch.ToString() -ne 'Arm64') {
+            throw 'No se encontró Windows 11 cliente ARM64.'
+          }
+          Write-Host "$($os.Caption) · $($os.Version) · $arch"
+          if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MMMGE.Windows_is1') {
+            throw 'Se conserva intacta la instalación anterior.'
+          }
+          $uri = 'https://github.com/santiagoncogo/mmm-descargas/releases/download/v1.6.21/MMM-Guinea-Ecuatorial-Windows.exe'
+          Invoke-WebRequest -Uri $uri -OutFile mmm1621.exe -MaximumRetryCount 3 -RetryIntervalSec 8
+          if ((Get-FileHash mmm1621.exe -Algorithm SHA256).Hash -ne 'b78010c2978d3e892c75cb872ccd77ddc594b96f7c2e14dc7df6cabe1e375058') {
+            throw 'El instalador descargado difiere de la versión revisada.'
+          }
+          Write-Host 'EXE público verificado por SHA-256.'
+      - name: Instalar MMM, ejecutar el diagnóstico y desinstalar
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+          $key = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          function Read-WebViewVersion {
+            foreach ($reg in @("HKCU:\Software\$key","HKLM:\SOFTWARE\WOW6432Node\$key")) {
+              $v = Get-ItemPropertyValue -LiteralPath $reg -Name pv -ErrorAction SilentlyContinue
+              if ($v -and $v -ne '0.0.0.0') { return $v }
+            }
+          }
+          if (!(Read-WebViewVersion)) {
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile WebViewSetup.exe
+            $signature = Get-AuthenticodeSignature .\WebViewSetup.exe
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+              throw 'No se pudo verificar la firma de Microsoft del instalador de WebView2.'
+            }
+            $runtime = Start-Process .\WebViewSetup.exe -ArgumentList '/silent /install' -Wait -PassThru
+            if ($runtime.ExitCode -ne 0 -or !(Read-WebViewVersion)) { throw 'WebView2 no está disponible.' }
+          }
+          $work = New-Item -ItemType Directory -Path ('MMM21-' + [guid]::NewGuid().ToString('N'))
+          $dir = Join-Path $work.FullName 'app'
+          $app = Join-Path $dir 'MMMGuineaEcuatorial.exe'
+          $uninstaller = Join-Path $dir 'unins000.exe'
+          try {
+            $flags = @('/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS','/NOCLOSEAPPLICATIONS',('/DIR="'+$dir+'"'))
+            $setup = Start-Process .\mmm1621.exe -ArgumentList $flags -Wait -PassThru
+            if ($setup.ExitCode -ne 0 -or !(Test-Path $app -PathType Leaf) -or !(Test-Path $uninstaller -PathType Leaf)) {
+              throw "Instalación incompleta. Código $($setup.ExitCode)."
+            }
+            $test = Start-Process -FilePath $app -WorkingDirectory $work.FullName -ArgumentList '--prueba-arranque' -PassThru
+            if (!$test.WaitForExit(150000)) {
+              $test.Kill()
+              $test.WaitForExit()
+              throw 'Se superó el plazo del diagnóstico de arranque.'
+            }
+            $test.Refresh()
+            $report = Get-Content -LiteralPath (Join-Path $work.FullName 'prueba-arranque.json') -Raw | ConvertFrom-Json
+            if ($test.ExitCode -ne 0 -or $report.version -ne '1.6.21' -or
+                $report.resultado -ne 'correcto' -or $report.etapa -ne 'completa' -or
+                $report.mensajesGoogle -ne 1 -or $report.ventanasExternas -ne 0 -or
+                $report.productType -ne 1 -or $report.sistema -notmatch '^Windows 11 ' -or
+                !$report.perfilEliminado -or !$report.motor) {
+              $stage = ($report.etapa -split ' ')[0] -replace '[^\p{L}]',''
+              throw "Falló la comprobación de arranque en la etapa $stage."
+            }
+            Write-Host "MMM $($report.version) · $($report.sistema) · WebView2 $($report.motor) · $($report.milisegundos) ms."
+            Write-Host 'Comprobados el botón Google, el mensaje a Windows y el retorno de prueba local.'
+          } finally {
+            if (Test-Path $uninstaller -PathType Leaf) {
+              $remove = Start-Process $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+              if ($remove.ExitCode -ne 0 -or (Test-Path $app) -or
+                  (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MMMGE.Windows_is1')) {
+                throw 'La desinstalación de MMM no se completó.'
+              }
+              Write-Host 'Desinstalación comprobada.'
+            }
+            Remove-Item -LiteralPath $work.FullName -Force -Recurse -ErrorAction SilentlyContinue
+          }
+      - name: Verificar la llegada a Google desde Firebase en Edge sin usar cuentas
+        if: "!cancelled() && steps.plataforma.outcome == 'success'"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+          $temporary = New-Item -ItemType Directory -Path ('Edge-MMM21-' + [guid]::NewGuid().ToString('N'))
+          Push-Location $temporary.FullName
+          try {
+            Invoke-WebRequest -Uri 'https://registry.npmjs.org/playwright-core/-/playwright-core-1.62.1.tgz' -OutFile core.tgz -MaximumRetryCount 2
+            $sha = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash core.tgz -Algorithm SHA512).Hash))
+            if ($sha -cne 'wPYSwEBJY9GHraISXqyqtx0na0LpO3XEX7jNDhntbex7tzUS7kLnZsOlFruFJB4Hi/rhDMjXGqHewDZ68nYZVw==') {
+              throw 'No se pudo validar Playwright.'
+            }
+            tar.exe -xzf core.tgz
+            if ($LASTEXITCODE -ne 0) { throw 'No se pudo extraer Playwright.' }
+            @'
+          const { chromium } = require('./package');
+          const { randomBytes, randomInt } = require('node:crypto');
+          const { setTimeout: sleep } = require('node:timers/promises');
+          async function comprobar() {
+            const browser = await chromium.launch({channel: 'msedge', headless: true});
+            try {
+              const context = await browser.newContext({
+                locale: 'es-ES', serviceWorkers: 'block', acceptDownloads: false
+              });
+              // Ningún retorno local ni cuenta real. El estado aleatorio de prueba queda en el fragmento.
+              await context.route(/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/i, route => route.abort());
+              const page = await context.newPage();
+              const estado = randomBytes(32).toString('hex').toUpperCase();
+              const url = 'https://mmm-guinea-ecuatorial.firebaseapp.com/ingreso-windows.html#' +
+                          randomInt(49152,65536) + ':' + estado;
+              const opened = await page.goto(url, {waitUntil: 'commit', timeout: 30000});
+              if (!opened?.ok()) throw Error();
+              const fin = Date.now() + 60000;
+              let intento = false;
+              while (Date.now() < fin) {
+                for (const tab of context.pages()) {
+                  const current = new URL(tab.url());
+                  if (current.origin === 'https://accounts.google.com') {
+                    console.log('Edge llegó a accounts.google.com. La prueba termina antes de elegir una cuenta.');
+                    return;
+                  }
+                }
+                if (!intento && new URL(page.url()).origin === 'https://mmm-guinea-ecuatorial.firebaseapp.com') {
+                  const boton = page.locator('#retry');
+                  if (await boton.isVisible().catch(() => false)) {
+                    intento = true;
+                    await boton.click({timeout: 3000}).catch(() => {});
+                  }
+                }
+                await sleep(180);
+              }
+              throw Error();
+            } finally { await browser.close(); }
+          }
+          comprobar().catch(() => {
+            console.error('No se confirmó la llegada a Google desde la página de acceso de MMM en Edge.');
+            process.exitCode = 1;
+          });
+          '@ | Set-Content -LiteralPath comprobar.cjs -Encoding utf8
+            node.exe comprobar.cjs
+            if ($LASTEXITCODE -ne 0) { throw 'No se completó la prueba de redirección pública.' }
+          } finally {
+            Pop-Location
+            Remove-Item -LiteralPath $temporary.FullName -Recurse -Force -ErrorAction SilentlyContinue
+          }
