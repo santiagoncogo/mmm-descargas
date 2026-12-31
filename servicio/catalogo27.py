@@ -23,11 +23,11 @@ cost=0
 def api(endpoint,**kwargs):
     global cost
     cost+=1
-    if cost>225:raise Denied('Límite por ejecución')
+    if cost>270:raise Denied('Límite por ejecución')
     return request('https://www.googleapis.com/youtube/v3/'+endpoint+'?'+urllib.parse.urlencode(kwargs),{'X-Goog-Api-Key':key})
 base=Path('historial27.json')
 delta=Path('novedades27.json')
-initial=not base.exists() or os.getenv('REINDEX')=='true'
+initial=not base.exists() or (base.exists() and read(base)['updatedAt']=='2026-12-31T10:55:02Z' and os.getenv('GITHUB_EVENT_NAME')=='push') or os.getenv('REINDEX')=='true'
 snapshot=read(base) if not initial else {}
 prior=read(delta) if delta.exists() and not initial else {}
 def index(d):return {x['id']:x for k in ['history','items'] for x in d.get(k,[])}
@@ -42,7 +42,7 @@ if initial:
 else:uploads={c:'UU'+c[2:] for c in sources}
 for c,src in sources.items():
     token='';n=0
-    for p in range((37 if src['region']=='GQ' else 10) if initial else 1):
+    for p in range((37 if src['region']=='GQ' else 100) if initial else 1):
         page=api('playlistItems',part='contentDetails',playlistId=uploads[c],maxResults=50 if initial else 10,pageToken=token)
         ids=[x['contentDetails']['videoId'] for x in page['items']]
         selected.update(dict.fromkeys(ids));n+=len(ids);token=page.get('nextPageToken')
@@ -79,6 +79,7 @@ for j in range(0,len(ids),50):
         item=dict(id=uid,platform='youtube',title=title,description=desc.strip()[:340],source=src['source'],url='https://www.youtube.com/'+('shorts/' if short and not t0 else 'watch?v=')+i,image=thumb,region=src['region'],country=src['country'],church='Central de Malabo' if src['id']=='yt-malabo' else '',pastor='',missionary='Digna Eribe' if i=='vKI30xkMkrU' else '',category=category,duration=sec,date=s['publishedAt'])
         if t0: item.update(startedAt=t0,endedAt=t1,status='recorded' if emb and not age and 'GQ' not in area.get('blocked',[]) and 'GQ' in area.get('allowed',['GQ']) else 'unavailable')
         else:item['type']='short' if short else 'video'
+        if initial and src['id']=='yt-bethel' and not t0 and not short and ms(ISO)-ms(s['publishedAt'])>366*86400000: continue
         current[uid]=item
 def split(rows):
     return dict(history=sorted((x for x in rows if x.get('startedAt')),key=lambda x:-x['startedAt']),items=sorted((x for x in rows if not x.get('startedAt')),key=lambda x:x['date'],reverse=True))
