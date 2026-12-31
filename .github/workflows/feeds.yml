@@ -1,0 +1,71 @@
+name: Fuentes públicas de MMM
+on:
+  workflow_dispatch:
+    inputs:
+      history:
+        description: Comprobar enlaces e importar el historial accesible
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - dev23/feed.py
+      - dev23/registro23.json
+      - .github/workflows/feeds.yml
+  schedule:
+    - cron: '17 */2 * * *'
+
+permissions:
+  contents: read
+concurrency:
+  group: fuentes-1623
+  cancel-in-progress: false
+jobs:
+  revisar:
+    if: github.repository == 'santiagoncogo/mmm-guinea-ecuatorial' && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: dev23
+      - run: python3 dev23/feed.py --audit --history
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fuentes1623
+          path: fuentes23.json
+          if-no-files-found: error
+          retention-days: 2
+  publicar:
+    if: github.repository == 'santiagoncogo/mmm-descargas' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: dev23
+      - name: Verificar metadatos de las fuentes
+        env:
+          AUDIT: ${{ inputs.history || github.event_name == 'push' }}
+        run: |
+          if [[ "$AUDIT" == true ]]; then
+            python3 dev23/feed.py --public --audit --history
+          else
+            python3 dev23/feed.py --public
+          fi
+      - name: Actualizar únicamente el catálogo de lectura
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REPOSITORY" = "santiagoncogo/mmm-descargas"
+          git config user.name github-actions[bot]
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- fuentes23.json
+          git diff --quiet --cached && exit 0
+          git commit -m 'Actualizar catálogo de fuentes MMM' -- fuentes23.json
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
