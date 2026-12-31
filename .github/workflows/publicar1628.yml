@@ -1,0 +1,116 @@
+name: Verificar y distribuir los tres instaladores de MMM 1.6.28
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/publicar1628.yml"]
+permissions: {}
+concurrency:
+  group: mmm-1628
+  cancel-in-progress: false
+jobs:
+  verificaciones:
+    if: github.repository == 'santiagoncogo/mmm-descargas' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Comprobar las firmas y publicar los tres instaladores
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = santiagoncogo/mmm-descargas
+          gh api "repos/$GH_REPO/actions/runs/52973454908" > prueba.json
+          jq -e '.conclusion=="success" and .head_sha=="a7ce5d0ac6bbf436596665222f7c726badd0a77d" and .path==".github/workflows/windows1628.yml"' prueba.json
+          fragmentos(){
+            : > archivo
+            for parte in "$@"; do
+              gh api "repos/$GH_REPO/git/blobs/$parte" --jq '.content' | base64 --decode > tramo
+              test "$(git hash-object tramo)" = "$parte"
+              cat tramo >> archivo
+            done
+          }
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$bt/apksigner" ]]; then
+            bt=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)")
+          fi
+          test -x "$bt/apksigner" && test -x "$bt/aapt2"
+          cat > recuperar.py <<'PY'
+          def recover(prev, patch, size):
+              import zlib, struct
+              data = zlib.decompress(patch)
+              out = bytearray()
+              i = 0
+              while i < len(data):
+                  literal, start, length = struct.unpack_from('<III',data,i)
+                  i += 12
+                  if i + literal > len(data) or start + length > len(prev) or len(out) + literal + length > size:
+                      raise ValueError('Referencia fuera de los límites del archivo')
+                  out.extend(memoryview(data)[i:i+literal])
+                  out.extend(memoryview(prev)[start:start+length])
+                  i += literal
+              if len(out) != size:
+                  raise ValueError('Tamaño distinto al esperado')
+              return out
+
+          from pathlib import Path
+          import sys
+          old, diff, target, size = sys.argv[1:]
+          Path(target).write_bytes(recover(Path(old).read_bytes(),Path(diff).read_bytes(),int(size)))
+          PY
+          fragmentos 082838dda186c86ee2cb194f1b8b246daeb14125
+          echo "e13da76883778abc88269aa4924bfc1b6f101f55ffcb0470410b7677ecf6422b  archivo" | sha256sum -c -
+          curl -q -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/download/v1.6.27/MMM-Guinea-Ecuatorial-Android.apk" -o anterior
+          echo "a4aa58978534298d5191f77f86c6b276fa348a2e2709d9ce3657445e87d56cb8  anterior" | sha256sum -c -
+          python3 recuperar.py anterior archivo MMM-Guinea-Ecuatorial-Android.apk 90899857
+          echo "20aee33c2e76b5b8942504d7acfc01b6f83658a5ce5118a3d5e8e28961cd7a63  MMM-Guinea-Ecuatorial-Android.apk" | sha256sum -c -
+          "$bt/apksigner" verify --print-certs MMM-Guinea-Ecuatorial-Android.apk > firmas
+          test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' firmas)" = 1
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 707dfaeca928f54740ec33b34892e4108432984934e39594e1e7b199985ece6a' firmas
+          "$bt/aapt2" dump badging MMM-Guinea-Ecuatorial-Android.apk > datos
+          grep -F "package: name='gq.mmm.portal' versionCode='10628' versionName='1.6.28'" datos
+          fragmentos 214266d5891f58dff8f7b1caa1f60a2e17159369
+          echo "e21c38d5eb55a60cc5d0ce11a76fc147bfad1c82dafd9d7a83c1bb89516333f3  archivo" | sha256sum -c -
+          curl -q -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/download/v1.6.27/MMM-Guinea-Ecuatorial-Google-TV.apk" -o anterior
+          echo "c4b1a4634509479e8aa2eccbfd1a034fe29f3eaeb5cda1016a91968627c2d2a3  anterior" | sha256sum -c -
+          python3 recuperar.py anterior archivo MMM-Guinea-Ecuatorial-Google-TV.apk 90900061
+          echo "70730080b7e2c26e033fe78cd7c3a51629336bb1e99bd7eb824acf0976115164  MMM-Guinea-Ecuatorial-Google-TV.apk" | sha256sum -c -
+          "$bt/apksigner" verify --print-certs MMM-Guinea-Ecuatorial-Google-TV.apk > firmas
+          test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' firmas)" = 1
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 707dfaeca928f54740ec33b34892e4108432984934e39594e1e7b199985ece6a' firmas
+          "$bt/aapt2" dump badging MMM-Guinea-Ecuatorial-Google-TV.apk > datos
+          grep -F "package: name='gq.mmm.portal' versionCode='10628' versionName='1.6.28'" datos
+          fragmentos ec37a048192572a4395c5876f5f42fa21cb6228d 5b8281d4e45e78407bda4996ee52761da9159134 266411a6ea438103aa640da47fa751259a6b00d5 209aaa525eff95c3528dfd5c7799bd0c04ea1fdc f39f88bb17a12d55ef47122252c2e61ab010d140 9837c61c77729023d9a452b33ad40144362100e7 37ab92aed7d17a5005a400085cc8b55f183e34a1 0dc04bf61d0ffedeacbbacc877fe88b32f70de35 cd759e37b097c88cd6c4ad4a2a3009f30a82b933 f86cade7ae2e8cd8ea22e93cd70750d22c1c8b10 29b7ea71e0e52819598f1a7d089c165c7f66da06 f0bcfdf249895479a0cbe6f1e6a55582f24a000b e7b884de868a7c69d5b8c42fec33ca4f1d33aa06 1d5480f8d674dc36179f52f727ad11144eebc08b d1483952bf0a09bf5d38bb2fcaf000be247388c2 1c1f2e80435b8b7116af1084ce43ef01d414f033 aa1195d41de8d202e439b1a0166b052db5aeb97a d0cb37e7a06cba6b827570e1ead8911919e8fa44 0f078a238960cabcf470db50d45380512ef7bff5 30e6f49b7d3ca2f530bdc408304fd5bd7447a79d 19aaed6b90db48f7cd607d3d2de9369f5616bc56 698ad48df01ec5abd5c3c202757b5b4de9b7b863 f9af4e8325828c81135fd0ecab3be956a9236604
+          echo "5195caa766c66e5c813044304b55248660647da157b6ef9f048a356eaf756bb3  archivo" | sha256sum -c -
+          mv archivo MMM-Guinea-Ecuatorial-Windows.exe
+          cat > notas.md <<'EOF'
+          MMM Guinea Ecuatorial · 1.6.28
+
+          El botón Atrás recupera tu posición de lectura. En Inicio desaparecen el contador y el botón circular del carrusel. Las fichas reúnen la información original y las acciones de participación.
+
+          En Eventos en directo, las grabaciones de Guinea Ecuatorial tienen prioridad. Conocer más incluye diez temas nuevos sobre las funciones de la aplicación. El acceso a vídeos externos depende de los permisos de cada fuente.
+
+          Para teléfonos, utiliza Android. Android TV y Google TV utilizan la misma APK Google-TV. Instala la misma variante que ya utilizas. La edición de Windows requiere Windows 10 u 11 compatible con x64 y WebView2. Puede aparecer un aviso de editor desconocido.
+
+          - MMM-Guinea-Ecuatorial-Android.apk · 90899857 bytes · SHA-256 20aee33c2e76b5b8942504d7acfc01b6f83658a5ce5118a3d5e8e28961cd7a63
+          - MMM-Guinea-Ecuatorial-Google-TV.apk · 90900061 bytes · SHA-256 70730080b7e2c26e033fe78cd7c3a51629336bb1e99bd7eb824acf0976115164
+          - MMM-Guinea-Ecuatorial-Windows.exe · 122704716 bytes · SHA-256 5195caa766c66e5c813044304b55248660647da157b6ef9f048a356eaf756bb3
+          EOF
+          if ! gh release view v1.6.28 >/dev/null 2>&1; then
+            gh release create v1.6.28 MMM-Guinea-Ecuatorial-Android.apk MMM-Guinea-Ecuatorial-Google-TV.apk MMM-Guinea-Ecuatorial-Windows.exe --latest --target "$GITHUB_SHA" --title 'MMM Guinea Ecuatorial 1.6.28' --notes-file notas.md
+          fi
+          gh release view v1.6.28 --json assets --jq '.assets[].name' | sort > publicados
+          printf '%s\n' MMM-Guinea-Ecuatorial-Android.apk MMM-Guinea-Ecuatorial-Google-TV.apk MMM-Guinea-Ecuatorial-Windows.exe | sort > previstos
+          cmp previstos publicados
+          for binario in MMM-Guinea-Ecuatorial-Android.apk MMM-Guinea-Ecuatorial-Google-TV.apk MMM-Guinea-Ecuatorial-Windows.exe; do
+            for ruta in download/v1.6.28 latest/download; do
+              curl -q -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/$ruta/$binario" -o verificado
+              cmp "$binario" verificado
+              echo "Descarga pública confirmada $ruta $binario"
+            done
+          done
