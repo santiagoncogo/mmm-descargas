@@ -27,7 +27,7 @@ def api(endpoint,**kwargs):
     return request('https://www.googleapis.com/youtube/v3/'+endpoint+'?'+urllib.parse.urlencode(kwargs),{'X-Goog-Api-Key':key})
 base=Path('historial27.json')
 delta=Path('novedades27.json')
-initial=not base.exists() or (base.exists() and read(base)['updatedAt']=='2026-12-31T10:55:02Z' and os.getenv('GITHUB_EVENT_NAME')=='push') or os.getenv('REINDEX')=='true'
+initial=not base.exists() or os.getenv('REINDEX')=='true'
 snapshot=read(base) if not initial else {}
 prior=read(delta) if delta.exists() and not initial else {}
 def index(d):return {x['id']:x for k in ['history','items'] for x in d.get(k,[])}
@@ -72,6 +72,8 @@ for j in range(0,len(ids),50):
         emb=st.get('embeddable') is True
         thumb=next((s['thumbnails'][k]['url'] for k in ['high','medium','default'] if k in s.get('thumbnails',{})),'')
         short=i in seeds['shorts'] or bool(re.search(r'#shorts?\b',title+' '+desc,re.I) and 0<sec<=180)
+        if st.get('privacyStatus')!='public':
+            current.pop(uid,None);continue
         audit[i]=dict(title=title,channel=c,author=s['channelTitle'],date=s['publishedAt'],privacy=st.get('privacyStatus'),status=st.get('uploadStatus'),embedded=emb,region=area,age=age,duration=sec,start=t0,end=t1,short=short,photo=bool(thumb))
         if c not in sources or not public or not thumb or (live and not (0<t0<t1)) or s.get('liveBroadcastContent') in ('live','upcoming'):
             current.pop(uid,None);continue
@@ -81,6 +83,18 @@ for j in range(0,len(ids),50):
         else:item['type']='short' if short else 'video'
         if initial and src['id']=='yt-bethel' and not t0 and not short and ms(ISO)-ms(s['publishedAt'])>366*86400000: continue
         current[uid]=item
+# Conservar la atribución de cada canal. El título puede precisar el territorio
+# de una convención internacional, sin inferir sedes, fechas ni parentescos.
+for row in current.values():
+    title=row['title']
+    if re.search(r'convenci[oó]n(?: nacional)?(?: en)? #?[áa]frica\b',title,re.I):
+        row['category']='Convenciones'
+        if re.search('Guinea Ecuatorial',title,re.I):
+            row['region']='GQ';row['country']='GQ'
+        elif row['region']=='INT':
+            row['region']='AF'
+        who=re.search(r'\|\s*(Rev\. [A-Za-zñÑÁÉÍÓÚáéíóú ]{6,60})$',title)
+        if who:row['pastor']=who[1].strip()
 def split(rows):
     return dict(history=sorted((x for x in rows if x.get('startedAt')),key=lambda x:-x['startedAt']),items=sorted((x for x in rows if not x.get('startedAt')),key=lambda x:x['date'],reverse=True))
 if initial or len(set(current)-set(old))>600:
