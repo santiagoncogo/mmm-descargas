@@ -1,4 +1,4 @@
-name: Comprobar emisiones de MMM
+name: Comprobar emisiones y actividad de MMM
 on:
   schedule:
     - cron: '2-59/5 * * * *'
@@ -50,3 +50,7 @@ jobs:
           cd servicio
           python3.12 -B -E -s -m unittest push26_test
           python3.12 -B -E -s identidad26.py --validate
+      - name: Tramitar solo la actividad con consentimiento
+        env:
+          MMM_DIRECTOS_CONFIG: ${{ secrets.MMM_DIRECTOS_CONFIG }}
+        run: timeout 180s python3.12 -B -E -s servicio/identidad26.py --publish
