@@ -31,3 +31,22 @@ jobs:
         run: |
           set -euo pipefail
           timeout 215s python3.12 -B -E -s servicio/monitor25.py --publish
+
+  actividad:
+    if: github.repository == 'santiagoncogo/mmm-descargas' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    permissions:
+      id-token: write
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            servicio
+      - name: Comprobar el envío sin entregar mensajes
+        run: |
+          cd servicio
+          python3.12 -B -E -s -m unittest push26_test
+          python3.12 -B -E -s identidad26.py --validate
