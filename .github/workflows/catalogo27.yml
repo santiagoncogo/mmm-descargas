@@ -1,0 +1,53 @@
+name: Catálogo central de grabaciones y novedades
+on:
+  workflow_dispatch:
+    inputs:
+      full:
+        type: boolean
+        description: Reconstruir la base con las publicaciones permitidas
+        default: false
+  schedule:
+    - cron: '4-59/5 * * * *'
+  push:
+    paths: ['.github/workflows/catalogo27.yml','servicio/catalogo27.py','servicio/ids27.json']
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: grabaciones-27
+  cancel-in-progress: false
+jobs:
+  sincronizar:
+    if: github.repository == 'santiagoncogo/mmm-descargas' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            servicio
+      - name: Consultar publicaciones públicas con el filtro editorial
+        env:
+          MMM_DIRECTOS_CONFIG: ${{ secrets.MMM_DIRECTOS_CONFIG }}
+          REINDEX: ${{ inputs.full }}
+        run: python3.12 -E -B -s servicio/catalogo27.py
+      - name: Actualizar sólo las diferencias
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git add -- historial27.json novedades27.json
+          if ! git diff --cached --quiet; then
+            git -c user.name="MMM Catálogo" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Sincronizar grabaciones verificadas"
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
+          fi
+      - if: hashFiles('revision27.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Datos27
+          retention-days: 2
+          path: |
+            historial27.json
+            revision27.json
+            novedades27.json
