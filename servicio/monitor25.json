@@ -1,0 +1,83 @@
+[
+  {
+    "id": "yt-ge",
+    "url": "https://www.youtube.com/@mmmguineaecuatorialoficial",
+    "country": "GQ",
+    "accountId": "UCjmCcLymdVwV_Jci7i9xVig",
+    "platform": "youtube",
+    "source": "MMM Guinea Ecuatorial",
+    "region": "GQ"
+  },
+  {
+    "id": "yt-malabo",
+    "url": "https://www.youtube.com/@mmmiglesiacentraldemalabo",
+    "country": "GQ",
+    "accountId": "UC1OYbx5IuDVvrEyTWEFzY3w",
+    "platform": "youtube",
+    "source": "MMM Central de Malabo",
+    "region": "GQ"
+  },
+  {
+    "id": "yt-bethel",
+    "url": "https://www.youtube.com/@betheloficial",
+    "country": "",
+    "accountId": "UCMibkP6B0XmLUHgOwfTUIvQ",
+    "platform": "youtube",
+    "source": "Bethel Oficial",
+    "region": "INT"
+  },
+  {
+    "id": "yt-mmm",
+    "url": "https://www.youtube.com/@mmminternacional",
+    "country": "",
+    "accountId": "UCPo3hp71mNmkxv4OWurUd8w",
+    "platform": "youtube",
+    "source": "MMM Internacional",
+    "region": "INT"
+  },
+  {
+    "id": "fb-1EiaQBtgJy",
+    "url": "https://www.facebook.com/betheltv",
+    "country": "",
+    "accountId": "betheltv",
+    "platform": "facebook",
+    "source": "Bethel Televisión",
+    "region": "INT"
+  },
+  {
+    "id": "fb-1KJiWXf9TF",
+    "url": "https://www.facebook.com/MovimientoMisioneroMundialGuineaEcuatorial",
+    "country": "GQ",
+    "accountId": "MovimientoMisioneroMundialGuineaEcuatorial",
+    "platform": "facebook",
+    "source": "MMM Guinea Ecuatorial",
+    "region": "GQ"
+  },
+  {
+    "id": "fb-100064853434370",
+    "url": "https://www.facebook.com/profile.php?id=100064853434370",
+    "country": "GQ",
+    "accountId": "100064853434370",
+    "platform": "facebook",
+    "source": "MMM Malabo Guinea Ecuatorial África",
+    "region": "GQ"
+  },
+  {
+    "id": "fb-1G6EtYc4xM",
+    "url": "https://www.facebook.com/people/Bethel-Guinea-Ecuatorial/61553706395826/",
+    "country": "GQ",
+    "accountId": "61553706395826",
+    "platform": "facebook",
+    "source": "Bethel Guinea Ecuatorial",
+    "region": "GQ"
+  },
+  {
+    "id": "fb-int",
+    "url": "https://www.facebook.com/MovimientoMisioneroMundialOficial",
+    "country": "",
+    "accountId": "",
+    "platform": "facebook",
+    "source": "MMM Internacional",
+    "region": "INT"
+  }
+]
