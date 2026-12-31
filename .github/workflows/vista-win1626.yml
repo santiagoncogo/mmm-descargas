@@ -1,0 +1,56 @@
+name: Vista previa verificada para Windows de MMM 1.6.26
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/vista-win1626.yml"]
+permissions: {}
+concurrency:
+  group: mmm-1626
+  cancel-in-progress: false
+jobs:
+  verificaciones:
+    if: github.repository == 'santiagoncogo/mmm-descargas' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Reconstruir y verificar el instalador de Windows probado
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = santiagoncogo/mmm-descargas
+          fragmentos(){
+            : > archivo
+            for parte in "$@"; do
+              gh api "repos/$GH_REPO/git/blobs/$parte" -H 'Accept: application/vnd.github.raw+json' > tramo
+              test "$(git hash-object tramo)" = "$parte"
+              cat tramo >> archivo
+            done
+          }
+          fragmentos bcc2617303f4b80af644c0a959bde12f8fc74821 5b8281d4e45e78407bda4996ee52761da9159134 862cf3d78256a449d05744899334699edb0da06a 4ff445da2d2f715f7f027fbdae3d8dc18fd9cedf 0b907d3988e1e795590f95742b36423162bb113c 8ba0d50fe9b937086908584cf9915eb90ff39e34 f89e3425def6de986c2d8becbe63507054d0802c 11cd12131bf76b383378132b39de15c444f74852 0bce005eb02ac089eecb3c89eb746f69793d6633 de8649949e5a1c08388f7de20ced980d58e3f453 f04be836a5d5985126a691344d53d59c28137c6e c320c8a6bab7a886cb7427152bcc8bcc6cde6362 b4f76659da3051155f9bdedca88905e9005d3c57 7dc24a1db0563b45401212ea6f169e9d966a5cfc ca42b997ae4464ab7b3270ad947826d55f165370 cd2ae7a38fceb2d39fcc4ea3a22e3da727218beb 06bfabc7a787b9381726312fab221faad7bca6b6 78c23e506f16a98d4c6b3adae9d0e1097479ecc3 886be825209e8f9614bc3c80dc4f814a77fc97a2 5e1ad3f3d8b4803fb9cac98b4db032102317c638 ce786dc02eec0b8e9ec4af802e23ed89df51a606 e4213a321a3b7f48914e424b96840ed2c9922828 5895ad77f7db0026c03b6477d7d7ce0e8ca66cc0
+          echo "132acef8fe73f8d1b816defacc3663e41f0df08664813967c74c1cd3f7d2a4cf  archivo" | sha256sum -c -
+          mv archivo MMM-Guinea-Ecuatorial-Windows.exe
+          test "$(gh api repos/$GH_REPO/actions/runs/52939755892 --jq .conclusion)" = success
+          test "$(gh api repos/$GH_REPO/actions/runs/52939755892 --jq .head_sha)" = 555809035a42990c9e874faf29fc84f71e218c91
+          cat > notas.md <<'END'
+          Vista previa de MMM Guinea Ecuatorial 1.6.26 para Windows x64.
+
+          El instalador se ha comprobado en Windows 11 ARM64 con ejecución x64 y en Windows Server 2025. Incluye el bloque de directos en Inicio, reproducción integrada de vídeos compatibles y ajustes multimedia. Se requiere WebView2. Windows puede indicar que el editor es desconocido.
+
+          Esta descarga manual mantiene la edición estable anterior para las actualizaciones automáticas.
+
+          - MMM-Guinea-Ecuatorial-Windows.exe · 122443596 bytes
+          - SHA-256 132acef8fe73f8d1b816defacc3663e41f0df08664813967c74c1cd3f7d2a4cf
+          END
+          if ! gh release view v1.6.26-windows >/dev/null 2>&1; then
+            gh release create v1.6.26-windows MMM-Guinea-Ecuatorial-Windows.exe --prerelease --latest=false --target "$GITHUB_SHA" --title 'MMM Guinea Ecuatorial 1.6.26 · Vista previa para Windows' --notes-file notas.md
+          fi
+          curl -fsSL --retry 5 --retry-all-errors https://github.com/$GH_REPO/releases/download/v1.6.26-windows/MMM-Guinea-Ecuatorial-Windows.exe -o descarga
+          cmp descarga MMM-Guinea-Ecuatorial-Windows.exe
+          sha256sum descarga
+          gh release view v1.6.26-windows --json isPrerelease,assets --jq '[.isPrerelease,.assets[0].name,.assets[0].size]'
