@@ -1,0 +1,264 @@
+name: Verificar la actualización MMM 1.6.26 en Windows 11
+on:
+  push:
+    paths: ['.github/workflows/windows1626.yml']
+permissions: {}
+jobs:
+  windows11:
+    name: Windows 11 ARM64 · instalación x64, arranque y acceso externo
+    if: github.repository == 'santiagoncogo/mmm-descargas' && github.event.repository.private == false
+    runs-on: windows-11-arm
+    permissions:
+      contents: read
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Comprobar Windows 11 y verificar los fragmentos antes de publicar
+        id: plataforma
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+          $os = Get-CimInstance -ClassName Win32_OperatingSystem
+          $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          if ($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000 -or
+              $os.Caption -notmatch 'Windows 11\b' -or $arch.ToString() -ne 'Arm64') {
+            throw 'No se encontró Windows 11 cliente ARM64.'
+          }
+          Write-Host "$($os.Caption) · $($os.Version) · $arch"
+          if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MMMGE.Windows_is1') {
+            throw 'Se conserva intacta la instalación anterior.'
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'MMM26-publico'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          'Preparando el instalador de Windows 1.6.26' | Set-Content -LiteralPath (Join-Path $out 'etapas.txt') -Encoding utf8
+          $parts = @('bcc2617303f4b80af644c0a959bde12f8fc74821','5b8281d4e45e78407bda4996ee52761da9159134','862cf3d78256a449d05744899334699edb0da06a','4ff445da2d2f715f7f027fbdae3d8dc18fd9cedf','0b907d3988e1e795590f95742b36423162bb113c','8ba0d50fe9b937086908584cf9915eb90ff39e34','f89e3425def6de986c2d8becbe63507054d0802c','11cd12131bf76b383378132b39de15c444f74852','0bce005eb02ac089eecb3c89eb746f69793d6633','de8649949e5a1c08388f7de20ced980d58e3f453','f04be836a5d5985126a691344d53d59c28137c6e','c320c8a6bab7a886cb7427152bcc8bcc6cde6362','b4f76659da3051155f9bdedca88905e9005d3c57','7dc24a1db0563b45401212ea6f169e9d966a5cfc','ca42b997ae4464ab7b3270ad947826d55f165370','cd2ae7a38fceb2d39fcc4ea3a22e3da727218beb','06bfabc7a787b9381726312fab221faad7bca6b6','78c23e506f16a98d4c6b3adae9d0e1097479ecc3','886be825209e8f9614bc3c80dc4f814a77fc97a2','5e1ad3f3d8b4803fb9cac98b4db032102317c638','ce786dc02eec0b8e9ec4af802e23ed89df51a606','e4213a321a3b7f48914e424b96840ed2c9922828','5895ad77f7db0026c03b6477d7d7ce0e8ca66cc0')
+          $headers = @{Authorization="Bearer $env:GH_TOKEN";Accept='application/vnd.github.raw+json'}
+          $package = Join-Path $env:RUNNER_TEMP 'mmm1626.exe'
+          $file = [System.IO.File]::Open($package,[System.IO.FileMode]::Create,[System.IO.FileAccess]::Write)
+          try {
+            $count = 0
+            foreach ($part in $parts) {
+              $count++
+              if ($part -notmatch '^[0-9a-f]{40}$') { throw 'Referencia Git inesperada.' }
+              $chunk = Join-Path $env:RUNNER_TEMP 'MMM26-fragmento.bin'
+              try {
+                Invoke-WebRequest -Uri "https://api.github.com/repos/santiagoncogo/mmm-descargas/git/blobs/$part" -Headers $headers -OutFile $chunk -MaximumRetryCount 3 -RetryIntervalSec 6
+                $source = [System.IO.File]::OpenRead($chunk)
+                try { $source.CopyTo($file) } finally { $source.Dispose() }
+              } catch {
+                throw "No se pudo verificar el fragmento $count del instalador de Windows."
+              } finally {
+                Remove-Item -LiteralPath $chunk -Force -ErrorAction SilentlyContinue
+              }
+            }
+          } finally {
+            $file.Dispose()
+          }
+          if ((Get-FileHash $package -Algorithm SHA256).Hash -ne '132acef8fe73f8d1b816defacc3663e41f0df08664813967c74c1cd3f7d2a4cf') {
+            throw 'El instalador reconstruido difiere del aprobado.'
+          }
+          'SHA-256 confirmado antes de instalar' | Add-Content -LiteralPath (Join-Path $out 'etapas.txt') -Encoding utf8
+      - name: Instalar MMM, ejecutar el diagnóstico y desinstalar
+        id: ensayo
+        env:
+          MMM_CAPTURAS_CI: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+          $out = Join-Path $env:RUNNER_TEMP 'MMM26-publico'
+          $key = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          function Read-WebViewVersion {
+            foreach ($reg in @("HKCU:\Software\$key","HKLM:\SOFTWARE\WOW6432Node\$key")) {
+              $v = Get-ItemPropertyValue -LiteralPath $reg -Name pv -ErrorAction SilentlyContinue
+              if ($v -and $v -ne '0.0.0.0') { return $v }
+            }
+          }
+          if (!(Read-WebViewVersion)) {
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile WebViewSetup.exe
+            $signature = Get-AuthenticodeSignature .\WebViewSetup.exe
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+              throw 'No se pudo verificar la firma de Microsoft del instalador de WebView2.'
+            }
+            $runtime = Start-Process .\WebViewSetup.exe -ArgumentList '/silent /install' -Wait -PassThru
+            if ($runtime.ExitCode -ne 0 -or !(Read-WebViewVersion)) { throw 'WebView2 no está disponible.' }
+          }
+          $work = New-Item -ItemType Directory -Path ('MMM26-' + [guid]::NewGuid().ToString('N'))
+          $dir = Join-Path $work.FullName 'app'
+          $app = Join-Path $dir 'MMMGuineaEcuatorial.exe'
+          $uninstaller = Join-Path $dir 'unins000.exe'
+          try {
+            $flags = @('/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS','/NOCLOSEAPPLICATIONS',('/DIR="'+$dir+'"'))
+            $original = Join-Path $work.FullName 'instalador-anterior.exe'
+            Invoke-WebRequest -Uri 'https://github.com/santiagoncogo/mmm-descargas/releases/download/v1.6.25/MMM-Guinea-Ecuatorial-Windows.exe' -OutFile $original -MaximumRetryCount 2 -RetryIntervalSec 8
+            if ((Get-FileHash $original -Algorithm SHA256).Hash -ne '471f189a6c57dbef398cde127de2f38df738e48dbe99aaa5fe95f7232cd242aa') {throw 'La suma SHA-256 de la 1.6.25 no coincide.'}
+            if ((Get-Item -LiteralPath $original).VersionInfo.FileVersion.Trim() -ne '1.6.25.0') {throw 'El instalador anterior contiene una versión distinta.'}
+            if ((Get-Item -LiteralPath '.\mmm1626.exe').VersionInfo.FileVersion.Trim() -ne '1.6.26.0') {throw 'El instalador de Windows no es 1.6.26.'}
+            $kMMM='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MMMGE.Windows_is1'
+            $oldProcess = Start-Process $original -ArgumentList $flags -Wait -PassThru
+            if ($oldProcess.ExitCode -ne 0 -or !(Test-Path $app) -or (Get-ItemPropertyValue -LiteralPath $kMMM -Name DisplayVersion) -ne '1.6.25') {throw 'No se pudo comprobar la versión anterior.'}
+            $existing = Join-Path $dir 'conservacion-1626.txt'
+            $mark = [guid]::NewGuid().ToString('N')
+            Set-Content -LiteralPath $existing -Value $mark -NoNewline
+            $setup = Start-Process .\mmm1626.exe -ArgumentList $flags -Wait -PassThru
+            if ($setup.ExitCode -ne 0 -or !(Test-Path $app -PathType Leaf) -or !(Test-Path $uninstaller -PathType Leaf)) {
+              throw "Instalación incompleta. Código $($setup.ExitCode)."
+            }
+            if ((Get-Content -LiteralPath $existing -Raw) -ne $mark -or (Get-ItemPropertyValue -LiteralPath $kMMM -Name DisplayVersion) -ne '1.6.26') {throw 'No se confirmó la instalación sobre la anterior.'}
+            Remove-Item -LiteralPath $existing
+            Write-Host 'Windows 11, actualización de 1.6.25 a 1.6.26 en la misma carpeta con el archivo de prueba conservado.'
+            $test = Start-Process -FilePath $app -WorkingDirectory $work.FullName -ArgumentList '--prueba-arranque' -PassThru
+            if (!$test.WaitForExit(150000)) {
+              $test.Kill()
+              $test.WaitForExit()
+              throw 'Se superó el plazo del diagnóstico de arranque.'
+            }
+            $test.Refresh()
+            $report = Get-Content -LiteralPath (Join-Path $work.FullName 'prueba-arranque.json') -Raw | ConvertFrom-Json
+            if ($test.ExitCode -ne 0 -or $report.version -ne '1.6.26' -or
+                $report.resultado -ne 'correcto' -or $report.etapa -ne 'completa' -or
+                $report.mensajesGoogle -ne 1 -or $report.ventanasExternas -ne 0 -or
+                $report.productType -ne 1 -or $report.sistema -notmatch '^Windows 11 ' -or
+                !$report.perfilEliminado -or !$report.motor) {
+              $stage = ($report.etapa -split ' ')[0] -replace '[^\p{L}]',''
+              throw "Falló la comprobación de arranque en la etapa $stage."
+            }
+            foreach ($name in @('inicio','actualidad','directos','redaccion23','actualizaciones')) {
+              $metrics = Get-Content -LiteralPath (Join-Path $work.FullName "vista-$name.json") -Raw | ConvertFrom-Json -NoEnumerate
+              if ($metrics[0] -lt 6 -or ($metrics[1] -join ',') -ne '#inicio,#actualidad,#directos,#redaccion23' -or
+                  $metrics[2] -notmatch 'conoce22' -or $metrics[3] -ne '#actualizaciones' -or $metrics[4] -ne $true) {
+                throw "La fila de navegación no superó la prueba en $name."
+              }
+            }
+            foreach ($name in @('inicio','actualidad','directos','redaccion23','actualizaciones','bloque26')) {
+              if ((Get-Item -LiteralPath (Join-Path $work.FullName "vista-$name.png")).Length -lt 1024) {
+                throw "Captura de $name incompleta."
+              }
+            }
+            'Recorrido como visitante y seis capturas de la aplicación comprobadas' | Add-Content -LiteralPath (Join-Path $out 'etapas.txt') -Encoding utf8
+            Write-Host "MMM $($report.version) · $($report.sistema) · WebView2 $($report.motor) · $($report.milisegundos) ms."
+            Write-Host 'Comprobados el botón Google, el mensaje a Windows y el retorno de prueba local.'
+          } finally {
+            try {
+              foreach ($name in @('inicio','actualidad','directos','redaccion23','actualizaciones','bloque26')) {
+                $picture = Join-Path $work.FullName "vista-$name.png"
+                if (Test-Path -LiteralPath $picture -PathType Leaf) {
+                  Copy-Item -LiteralPath $picture -Destination $out
+                }
+                $layout = Join-Path $work.FullName "vista-$name.json"
+                if (Test-Path -LiteralPath $layout -PathType Leaf) {
+                  $m = Get-Content -LiteralPath $layout -Raw | ConvertFrom-Json -NoEnumerate
+                  [ordered]@{seccion=$name; accesos=[int]$m[0]; unaFila=[bool]$m[4]; ancho=[int]$m[5]; alto=[int]$m[6]} |
+                    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out "vista-$name.json") -Encoding utf8
+                }
+              }
+              $diag = Join-Path $work.FullName 'prueba-arranque.json'
+              if (Test-Path -LiteralPath $diag -PathType Leaf) {
+                $summary = Get-Content -LiteralPath $diag -Raw | ConvertFrom-Json
+                $summary | Select-Object version,resultado,etapa,motor,milisegundos,mensajesGoogle,ventanasExternas,perfilEliminado |
+                  ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'arranque.json') -Encoding utf8
+              }
+            } catch {
+              'No se pudieron recoger todas las pruebas.' | Add-Content -LiteralPath (Join-Path $out 'etapas.txt') -Encoding utf8
+            }
+            if (Test-Path $uninstaller -PathType Leaf) {
+              $remove = Start-Process $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+              if ($remove.ExitCode -ne 0 -or (Test-Path $app) -or
+                  (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MMMGE.Windows_is1')) {
+                throw 'La desinstalación de MMM no se completó.'
+              }
+              Write-Host 'Desinstalación comprobada.'
+            }
+            Remove-Item -LiteralPath $work.FullName -Force -Recurse -ErrorAction SilentlyContinue
+          }
+      - name: Verificar la llegada a Google desde Firebase en Edge sin usar cuentas
+        id: redireccion
+        if: "!cancelled() && steps.plataforma.outcome == 'success'"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+          $temporary = New-Item -ItemType Directory -Path ('Edge-MMM26-' + [guid]::NewGuid().ToString('N'))
+          Push-Location $temporary.FullName
+          try {
+            Invoke-WebRequest -Uri 'https://registry.npmjs.org/playwright-core/-/playwright-core-1.62.1.tgz' -OutFile core.tgz -MaximumRetryCount 2
+            $sha = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash core.tgz -Algorithm SHA512).Hash))
+            if ($sha -cne 'wPYSwEBJY9GHraISXqyqtx0na0LpO3XEX7jNDhntbex7tzUS7kLnZsOlFruFJB4Hi/rhDMjXGqHewDZ68nYZVw==') {
+              throw 'No se pudo validar Playwright.'
+            }
+            tar.exe -xzf core.tgz
+            if ($LASTEXITCODE -ne 0) { throw 'No se pudo extraer Playwright.' }
+            @'
+          const { chromium } = require('./package');
+          const { randomBytes, randomInt } = require('node:crypto');
+          const { setTimeout: sleep } = require('node:timers/promises');
+          async function comprobar() {
+            const browser = await chromium.launch({channel: 'msedge', headless: true});
+            try {
+              const context = await browser.newContext({
+                locale: 'es-ES', serviceWorkers: 'block', acceptDownloads: false
+              });
+              // Ningún retorno local ni cuenta real. El estado aleatorio de prueba queda en el fragmento.
+              await context.route(/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/i, route => route.abort());
+              const page = await context.newPage();
+              const estado = randomBytes(32).toString('hex').toUpperCase();
+              const url = 'https://mmm-guinea-ecuatorial.firebaseapp.com/ingreso-windows.html#' +
+                          randomInt(49152,65536) + ':' + estado;
+              const opened = await page.goto(url, {waitUntil: 'commit', timeout: 30000});
+              if (!opened?.ok()) throw Error();
+              const fin = Date.now() + 60000;
+              let intento = false;
+              while (Date.now() < fin) {
+                for (const tab of context.pages()) {
+                  const current = new URL(tab.url());
+                  if (current.origin === 'https://accounts.google.com') {
+                    console.log('Edge llegó a accounts.google.com. La prueba termina antes de elegir una cuenta.');
+                    return;
+                  }
+                }
+                if (!intento && new URL(page.url()).origin === 'https://mmm-guinea-ecuatorial.firebaseapp.com') {
+                  const boton = page.locator('#retry');
+                  if (await boton.isVisible().catch(() => false)) {
+                    intento = true;
+                    await boton.click({timeout: 3000}).catch(() => {});
+                  }
+                }
+                await sleep(180);
+              }
+              throw Error();
+            } finally { await browser.close(); }
+          }
+          comprobar().catch(() => {
+            console.error('No se confirmó la llegada a Google desde la página de acceso de MMM en Edge.');
+            process.exitCode = 1;
+          });
+          '@ | Set-Content -LiteralPath comprobar.cjs -Encoding utf8
+            node.exe comprobar.cjs
+            if ($LASTEXITCODE -ne 0) { throw 'No se completó la prueba de redirección pública.' }
+          } finally {
+            Pop-Location
+            Remove-Item -LiteralPath $temporary.FullName -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Conservar los estados de las pruebas de Windows
+        if: always()
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'MMM26-publico'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          @('Descarga de los fragmentos y SHA-256 · ${{ steps.plataforma.outcome }}',
+            'Instalación, actualización, capturas y desinstalación · ${{ steps.ensayo.outcome }}',
+            'Redirección anónima de Edge · ${{ steps.redireccion.outcome }}') |
+            Add-Content -LiteralPath (Join-Path $out 'etapas.txt') -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows-11-pruebas-1626
+          path: |
+            ${{ runner.temp }}/MMM26-publico/etapas.txt
+            ${{ runner.temp }}/MMM26-publico/arranque.json
+            ${{ runner.temp }}/MMM26-publico/vista-*.json
+            ${{ runner.temp }}/MMM26-publico/vista-*.png
+          if-no-files-found: warn
+          retention-days: 4
