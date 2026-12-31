@@ -31,7 +31,7 @@ initial=not base.exists() or os.getenv('REINDEX')=='true'
 snapshot=read(base) if not initial else {}
 prior=read(delta) if delta.exists() and not initial else {}
 def index(d):return {x['id']:x for k in ['history','items'] for x in d.get(k,[])}
-old=index(snapshot);current={**old,**index(prior)}
+old=index(snapshot);current={k:dict(v) for k,v in {**old,**index(prior)}.items()}
 for i in prior.get('removed',[]):current.pop(i,None)
 known=set(current)
 selected=dict.fromkeys(seeds['ids'] if initial else [])
