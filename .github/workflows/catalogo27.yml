@@ -9,7 +9,7 @@ on:
   schedule:
     - cron: '4-59/5 * * * *'
   push:
-    paths: ['.github/workflows/catalogo27.yml','servicio/catalogo27.py','servicio/ids27.json']
+    paths: ['.github/workflows/catalogo27.yml','servicio/catalogo27.py','servicio/ids27.json','servicio/monitor25.json']
     branches: [main]
 permissions:
   contents: write
@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sincronizar:
-    if: github.repository == 'santiagoncogo/mmm-descargas' && github.ref == 'refs/heads/main'
+    if: github.repository == 'santiagoncogo/mmm-descargas' && github.event.repository.private == false && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -31,23 +31,18 @@ jobs:
         env:
           MMM_DIRECTOS_CONFIG: ${{ secrets.MMM_DIRECTOS_CONFIG }}
           REINDEX: ${{ inputs.full }}
-        run: python3.12 -E -B -s servicio/catalogo27.py
+        run: timeout 315s python3.12 -E -B -s servicio/catalogo27.py
       - name: Actualizar sólo las diferencias
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          git add -- historial27.json novedades27.json
+          git add -- estado28.json
+          for file in historial27.json novedades27.json; do
+            if test -f "$file"; then git add -- "$file"; fi
+          done
           if ! git diff --cached --quiet; then
             git -c user.name="MMM Catálogo" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Sincronizar grabaciones verificadas"
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' pull --rebase origin main
             git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
           fi
-      - if: hashFiles('revision27.json') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: Datos27
-          retention-days: 2
-          path: |
-            historial27.json
-            revision27.json
-            novedades27.json
