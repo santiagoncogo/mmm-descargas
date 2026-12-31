@@ -35,7 +35,7 @@ NEXT = (NOW.replace(minute=17,second=0) + timedelta(
 DOMAINS = {'mmmoficial.org','mmm-murcia.com','impactoevangelistico.net','betheltv.tv','bethelradio.fm',
  'bethel.fm','documents1.worldbank.org','facebook.com','instagram.com','tiktok.com','whatsapp.com',
  'youtube.com','youtube-nocookie.com','archive.org','audiomack.com','1024terabox.com','terabox.com',
- 'i.ytimg.com'}
+ 'ytimg.com'}
 IDENT = re.compile(r'UC[a-zA-Z0-9_-]{22}')
 VID = re.compile(r'[\w-]{11}',re.ASCII)
 DENY = re.compile(r'(?<![a-z])jos[eé][\W_]*e?[\W_]*'+bytes([109,105,115,115,63,105,109,105]).decode()+r'(?![a-z])',re.I)
@@ -63,8 +63,11 @@ def when(value):
     return d.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00','Z')
 
 def host(url):
-    u=parse.urlsplit(url)
-    if u.scheme!='https' or u.username or u.password or u.port not in (None,443) or not u.hostname:return ''
+    if not isinstance(url,str) or any(c in url for c in ('\\','\n','\r','\t')):return ''
+    try:
+        u=parse.urlsplit(url)
+        if u.scheme!='https' or u.username or u.password or u.port not in (None,443) or not u.hostname:return ''
+    except ValueError:return ''
     return next((h for h in DOMAINS if u.hostname==h or u.hostname.endswith('.'+h)),'')
 
 def safe(url):
@@ -138,7 +141,7 @@ class Page(HTMLParser):
 
 def image(src,raw):
     value=safe(raw)
-    return value if value and (host(value)==host(src['url']) or host(value)=='i.ytimg.com') else ''
+    return value if value and not restricted(value) and (host(value)==host(src['url']) or host(value)=='ytimg.com') else ''
 
 def post(src,url,title,date='',pic='',video='',author='',categories=(),description=''):
     url=safe(url);title=clean(title,500)
@@ -186,6 +189,9 @@ def parse_feed(data,src):
 def article(src,url,doc):
     meta=doc.meta
     if reject(meta):return
+    canonical=meta.get('og:url') or (src.get('permanentUrl') if src.get('article') else '')
+    if canonical and safe(canonical) and host(canonical)==host(url) and parse.urlsplit(canonical).path!='/' and not restricted(canonical):
+        url=canonical
     return post(src,url,meta.get('og:title') or ''.join(doc.heading),meta.get('article:published_time') or meta.get('datePublished'),
                 parse.urljoin(url,meta.get('og:image','')) if meta.get('og:image') else '')
 
@@ -221,16 +227,28 @@ def read_rss(src,doc,checks,history):
         if items and history and host(site) in ('mmmoficial.org','impactoevangelistico.net'):
             # Historial paginado de entradas públicas de WordPress.
             known={i['id'] for i in items}
-            for page in range(1,5):
-                url=site+'wp-json/wp/v2/posts?per_page=50&page='+str(page)+'&_fields=link,title,date_gmt,status'
-                try:rows=json.loads(fetch(url,checks))
-                except (Limited,ValueError):break
-                if not isinstance(rows,list):break
-                for entry in rows:
-                    if entry.get('status')!='publish':continue
-                    record=post(src,entry.get('link',''),entry.get('title',{}).get('rendered',''),entry.get('date_gmt',''))
-                    if record and record['id'] not in known:items.append(record);known.add(record['id'])
-                if len(rows)<50:break
+            src['historyPages']=0;src['samePost']=0
+            for query in ('Guinea Ecuatorial','Congo','Mozambique','África',''):
+                for page in range(1,4 if query else 5):
+                    url=site+'wp-json/wp/v2/posts?'+('search='+parse.quote(query)+'&' if query else '')+'per_page=50&page='+str(page)+'&_fields=link,title,date_gmt,status,_embedded,_links&_embed=wp:featuredmedia'
+                    try:rows=json.loads(fetch(url,checks))
+                    except (Limited,ValueError):break
+                    if not isinstance(rows,list):break
+                    src['historyPages']+=1
+                    for entry in rows:
+                        if entry.get('status')!='publish':continue
+                        media=(entry.get('_embedded') or {}).get('wp:featuredmedia',[])
+                        pic=''
+                        if media and isinstance(media[0],dict) and media[0].get('media_type')=='image':
+                            details=media[0].get('media_details') or {}
+                            sizes=details.get('sizes',{}) if isinstance(details,dict) else {}
+                            pic=next((sizes[k]['source_url'] for k in ('medium_large','large','medium')
+                                      if k in sizes and sizes[k].get('source_url')),media[0].get('source_url',''))
+                        record=post(src,entry.get('link',''),entry.get('title',{}).get('rendered',''),entry.get('date_gmt',''),pic)
+                        if not record:continue
+                        if record['id'] in known:src['samePost']+=1;continue
+                        items.append(record);known.add(record['id'])
+                    if len(rows)<50:break
         src['feedUrl']=safe(u);return items
     if src.get('newsPath'):return discover(src,doc,checks,history)
     raise Limited('No se encontró una fuente RSS disponible.')
@@ -350,13 +368,22 @@ def synchronize(registry,previous,audit=False,history=False):
                 if row['id'] in by_id:
                     existing=by_id[row['id']]
                     related=sorted(set(existing['relatedSources']+[sid]))
-                    if row['priority']<existing['priority']:by_id[row['id']]=row
+                    if row['priority']<existing['priority']:
+                        if not row['image']:row['image']=row['thumbnail']=existing['image']
+                        by_id[row['id']]=row
+                    elif not existing['image']:existing['image']=existing['thumbnail']=row['image']
                     by_id[row['id']]['relatedSources']=related
                 else:by_id[row['id']]=row
             src['detected']=len(new);sources.append(src)
+    duplicates=sum(s.get('samePost',0)+s.get('detected',0) for s in sources)-len(by_id)
     for uid,row in old_items.items():
-        if uid not in by_id:by_id[uid]=row
+        if uid not in by_id:
+            # Ignorar alias antiguos cuando el medio ya dio la URL permanente.
+            if any(s.get('article') and s['id']==row['sourceId'] and s['detected'] for s in sources):continue
+            by_id[uid]=row
         else:by_id[uid]['relatedSources']=sorted((set(row.get('relatedSources',[]))&keys)|set(by_id[uid]['relatedSources']))
+    for row in by_id.values():
+        row['relatedSources']=sorted(set(row['relatedSources'])&keys)
     items=sorted(by_id.values(),key=lambda i:(i.get('date',''),i['id']),reverse=True)[:2400]
     for src in sources:
         records=[r for r in items if src['id'] in r['relatedSources']]
@@ -366,7 +393,7 @@ def synchronize(registry,previous,audit=False,history=False):
         src.setdefault('permanentUrl','')
         print(src['id'],src['status'],src['detected'],src['imported'],src['error'],flush=True)
     return {'version':1,'generatedAt':STAMP,'updatedAt':STAMP,'nextCheck':NEXT.isoformat().replace('+00:00','Z'),
-            'sources':sources,'items':items}
+            'sources':sources,'items':items,'duplicates':duplicates}
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -391,8 +418,14 @@ def main():
     previous=read(args.out,{})
     result=synchronize(reg,previous,args.audit or not previous,args.history or not previous)
     if args.public:
+        for src in result['sources']:
+            for check in src['checks']:
+                if restricted(check.get('urlFinal','')):check.pop('urlFinal',None)
+                if restricted(check.get('url','')):check.pop('url',None)
         if reject(result) or any(s.get('privateCheck') or restricted(s['url']) for s in result['sources']):
             parser.error('Se ha detenido la publicación de un registro sin autorización pública.')
+        if any(restricted(i['url']) or (i.get('image') and restricted(i['image'])) for i in result['items']):
+            parser.error('Se ha omitido una salida con enlaces no públicos.')
         if not result['items']:parser.error('Se conserva el catálogo anterior al no haber contenido verificado.')
     save(args.out,result)
     print('Fuentes:',len(result['sources']),'Publicaciones únicas:',len(result['items']))
