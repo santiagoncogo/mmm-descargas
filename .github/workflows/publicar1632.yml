@@ -1,4 +1,4 @@
-name: Preparar borrador verificado de MMM Guinea Ecuatorial 1.6.32
+name: Verificar y publicar MMM Guinea Ecuatorial 1.6.32
 on:
   push:
     branches: ['publicaciones/verificar-v1.6.32']
@@ -19,78 +19,41 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: v1.6.32
     steps:
-      - name: Cotejar versiones e integridad de los tres paquetes de distribución
+      - name: Volver a verificar el borrador de la versión 1.6.32
         shell: bash
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GH_REPO" --jq .id)" = 1517960706
           test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.6.28
-          if gh release view "$TAG" >/dev/null 2>&1; then echo 'La versión ya existe';exit 1;fi
-          mkdir anterior final
-          gh release download v1.6.28 --dir anterior --pattern '*.apk' --pattern '*.exe'
-          python3 - <<'PYJOB'
-          from pathlib import Path as P
-          import subprocess as sp,hashlib,base64,json
-          def sha(f):return hashlib.file_digest(f.open('rb'),'sha256').hexdigest()
-          for spec in [{"nombre": "MMM-Guinea-Ecuatorial-Android.apk", "old": "20aee33c2e76b5b8942504d7acfc01b6f83658a5ce5118a3d5e8e28961cd7a63", "size": 96798683, "sha": "e49057e3117f375d2cbd34a1fdbfcf21b375dd57178cd4e7c6e65d8fed7c660a", "patch": "0026e14a96d39b5a4b2b999fa19d1d596b58950c7f2e6acd3711a56034362a6a", "pieces": ["cddada59eb5b584c085cb4d9aa85256b318a2cdc", "38654759539fa4e19f7cd3bf8019ff53660b2f4b"], "id": "android"}, {"nombre": "MMM-Guinea-Ecuatorial-Google-TV.apk", "old": "70730080b7e2c26e033fe78cd7c3a51629336bb1e99bd7eb824acf0976115164", "size": 96798887, "sha": "011ebd3c77f366e0e5cf95cbe8e835da418d19c208534b7bd7fdafdcc59a0216", "patch": "d1cd98412d3d391d552bc524c9a3284c569e00dd3bab5aaafb681b5ba9ae7e21", "pieces": ["356853a9d4164b6e97d605d7b1fd747813172429", "e5d57c7fa49bdf944d64f03c516d0ce720be5687"], "id": "tv"}, {"nombre": "MMM-Guinea-Ecuatorial-Windows.exe", "old": "5195caa766c66e5c813044304b55248660647da157b6ef9f048a356eaf756bb3", "size": 127445021, "sha": "f21f321378dc053e10bea9d1e6808ea4428d27098692777086fbc3f71619689a", "patch": "15d474f9d7ca4ac1fe07ac71b2ced31cf79f96c89f244296654fc85e2f781716", "pieces": ["123817c9a004a7c5431b1260c40d4e36764af5ca", "60b9e0e2fe42e2aa9571442f24db0febe636ade2", "cfae2fae7b856d87e9b187e53a67c1923f3995cb", "b460025303b6b27cf9dc3a7d2c67472a137fcbaa", "eed266d2cef6db3ad387f6ef7640de7c074645da", "163a717be199dd9325f365cd51d992310f9d462a", "7b315108b0e75acb8eec32b1e2d889de973fb56c", "4f249b71a5f6bd419d46c6accb2dc96c4d00154b", "6a26bd1f36c5e8f42df03573b5221019fb04dcab", "daa2008cceccc54ae500d60545f833823d823e72", "d3c2a72f176671c07abb3218a6441006eb5b653e", "9bbe1a2105c4a0ab18d6e58159dd8b647231794c", "b55b4aecc00932e04e6835df78a611835a7a051f", "c75c9d3b2e0cd324e192faa637aef0e62bbdd183", "d16a87e3c67618173d360dbd128277565f11f08b", "5136e6748e0181dc2ad9a4d37e1b078c961c7773", "8566fdffdc11e1861f1130b8ef389c95948e873e"], "id": "windows"}]:
-              old=P('anterior')/spec['nombre']
-              assert sha(old)==spec['old']
-              patch=P(spec['id']+'.zst')
-              with patch.open('wb') as fd:
-                  for blob in spec['pieces']:
-                      result=json.loads(sp.check_output(['gh','api','repos/santiagoncogo/mmm-descargas/git/blobs/'+blob]))
-                      assert result['sha']==blob and result['encoding']=='base64'
-                      fd.write(base64.b64decode(result['content']))
-              assert sha(patch)==spec['patch']
-              new=P('final')/spec['nombre']
-              sp.run(['zstd','-dq','--long=31','--patch-from='+str(old),patch,'-o',new],check=True)
-              assert new.stat().st_size==spec['size'] and sha(new)==spec['sha']
-              with P('SHA256.txt').open('a') as log:print(spec['sha']+'  '+new.name,file=log)
-          PYJOB
-          test "$(ls -1 final/ |wc -l)" = 3
+          gh release view "$TAG" --json isDraft,isPrerelease,tagName,assets | jq -e '.isDraft and (.isPrerelease|not) and .tagName=="v1.6.32" and (.assets|length)==3'
+          cat >SHA256.txt <<'FIN'
+          e49057e3117f375d2cbd34a1fdbfcf21b375dd57178cd4e7c6e65d8fed7c660a  MMM-Guinea-Ecuatorial-Android.apk
+          011ebd3c77f366e0e5cf95cbe8e835da418d19c208534b7bd7fdafdcc59a0216  MMM-Guinea-Ecuatorial-Google-TV.apk
+          f21f321378dc053e10bea9d1e6808ea4428d27098692777086fbc3f71619689a  MMM-Guinea-Ecuatorial-Windows.exe
+          FIN
+          gh release download "$TAG" --dir final
           (cd final && sha256sum -c ../SHA256.txt)
-          for apk in final/*.apk; do
+          for apk in final/*.apk;do
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" >cert.txt
             grep -Fx 'Signer #1 certificate SHA-256 digest: 707dfaeca928f54740ec33b34892e4108432984934e39594e1e7b199985ece6a' cert.txt
             "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" >info.txt
             grep -F "package: name='gq.mmm.portal' versionCode='10632' versionName='1.6.32'" info.txt
           done
           grep -F 'leanback-launchable-activity' info.txt
-      - name: Comprobar el borrador con los tres instaladores verificados
+      - name: Publicar los tres instaladores cotejados
         shell: bash
         run: |
           set -euo pipefail
-          cat >notas.md <<'NOTAS'
-          ## MMM Guinea Ecuatorial 1.6.32
-          
-          Eventos en directo ofrece televisión, radio y transmisiones de redes sociales. Bethel abre sus señales permanentes en sus reproductores oficiales. La programación se consulta en hora de Malabo y los capítulos disponibles se abren desde la ficha de cada programa.
-          
-          El Centro multimedia reúne quince accesos. La galería, las grabaciones y las noticias dan prioridad a Guinea Ecuatorial y África. El pie enlaza con las fichas institucionales y la guía añade diez ejemplos.
-          
-          ## Instalación
-          
-          - Android.apk para móviles y tabletas.
-          - Google-TV.apk para Android TV y Google TV.
-          - Windows.exe para Windows x64. El instalador no tiene certificado Authenticode. Verifica su huella antes de ejecutarlo.
-          
-          Código 10632 · 1 de enero de 2027
-          
-          ## Tamaños y huellas SHA-256
-          
-          **MMM-Guinea-Ecuatorial-Android.apk** · 96798683 bytes
-          
-          `e49057e3117f375d2cbd34a1fdbfcf21b375dd57178cd4e7c6e65d8fed7c660a`
-          
-          **MMM-Guinea-Ecuatorial-Google-TV.apk** · 96798887 bytes
-          
-          `011ebd3c77f366e0e5cf95cbe8e835da418d19c208534b7bd7fdafdcc59a0216`
-          
-          **MMM-Guinea-Ecuatorial-Windows.exe** · 127445021 bytes
-          
-          `f21f321378dc053e10bea9d1e6808ea4428d27098692777086fbc3f71619689a`
-          NOTAS
-          gh release create "$TAG" final/MMM-Guinea-Ecuatorial-{Android.apk,Google-TV.apk,Windows.exe} --draft --title 'MMM Guinea Ecuatorial 1.6.32' --notes-file notas.md --target main
-          gh release view "$TAG" --json isDraft,assets | jq -e '.isDraft and (.assets|length)==3'
-          gh release download "$TAG" --dir revision
-          (cd revision && sha256sum -c ../SHA256.txt)
           test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.6.28
+          gh release edit "$TAG" --draft=false --latest
+      - name: Comprobar las tres descargas públicas desde GitHub Releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir control
+          for f in final/*;do
+            file=$(basename "$f")
+            curl --retry 4 --retry-all-errors -fsSL "https://github.com/$GH_REPO/releases/download/$TAG/$file" -o "control/$file"
+          done
+          (cd control && sha256sum -c ../SHA256.txt)
+          gh api "repos/$GH_REPO/releases/latest" | jq -e '.tag_name=="v1.6.32" and (.draft|not) and (.prerelease|not) and (.assets|length)==3'
