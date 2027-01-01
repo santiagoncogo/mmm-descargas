@@ -31,6 +31,19 @@ def iso(t):
 def ms(s):
     return int(dt.datetime.fromisoformat(s.replace('Z', '+00:00')).timestamp()*1000) if s else 0
 
+def cadence(now):
+    # El programador puede retrasar un trabajo. Separar la hora prevista de la observada.
+    try:
+        prior = read(STATE).get('checkedAt')
+        if not isinstance(prior, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', prior):
+            return {}
+        elapsed = (ms(iso(now)) - ms(prior)) // 1000
+        if elapsed < 0:
+            return {}
+        return dict(previousCheckedAt=prior, elapsedSeconds=elapsed, lateSeconds=max(0,elapsed - 300))
+    except ERRORS:
+        return {}
+
 def duration(s):
     m = re.fullmatch(r'P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?', s or '')
     return sum(int(v or 0)*k for v, k in zip(m.groups(), [86400, 3600, 60, 1])) if m else 0
@@ -334,6 +347,7 @@ def run(config):
     status=dict(checkedAt=stamp,nextCheck=iso(now+dt.timedelta(minutes=5)),sources=list(reports.values()),
                 shorts=len(clips),newShorts=len(clips-before),newItems=len(set(current)-set(previous)),
                 total=len(current),errors=sum(r['status']=='error' for r in reports.values()))
+    status.update(cadence(now))
     files[STATE]=encoded(status)
     if len(files[STATE])>500_000:
         raise Denied('Informe excesivo')
