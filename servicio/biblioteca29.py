@@ -14,7 +14,7 @@ STATE = Path('estadoBiblioteca29.json')
 AUDIT = Path('auditoria29.json')
 LIST_ID = re.compile(r'[A-Za-z0-9_-]{10,100}')
 MAX_DAY = 1650  # unidades reservadas para esta tarea, no la cuota del proyecto
-MAX_FIRST, MAX_NEXT = 720, 215
+MAX_FIRST, MAX_SECOND, MAX_NEXT = 720, 350, 215
 MAX_AGE = 28 * 86400
 SLOT = 4 * 3600
 REGION = ZoneInfo('America/Los_Angeles')
@@ -28,6 +28,12 @@ def clean(x, limit=140):
 
 def clock():
     return dt.datetime.now(UTC)
+
+def next_target(moment):
+    # El cron del archivo YAML se evalúa en UTC, al minuto 17 de cada cuarta hora.
+    start = moment.astimezone(UTC)
+    slot = start.replace(hour=start.hour // 4 * 4, minute=17, second=0, microsecond=0)
+    return slot if slot > start else slot + dt.timedelta(seconds=SLOT)
 
 def page_token(value):
     # Cursor de lectura de una lista pública. Nunca se guarda una URL ni una credencial.
@@ -116,9 +122,10 @@ def run(config):
     checked = state.get('checked',{})
     previous = state.get('finishedAt')
     before = int(state.get('spent',0)) if state.get('day')==day else 0
-    cap = min(MAX_NEXT if old else MAX_FIRST, MAX_DAY-before)
+    prior_run = int(state.get('round',1 if old else 0))
+    cap = min(MAX_FIRST if not old else MAX_SECOND if prior_run==1 else MAX_NEXT, MAX_DAY-before)
     if cap<=0:
-        print('Presupuesto diario de la biblioteca alcanzado. Se conserva el índice.')
+        print('::warning::Presupuesto diario de la biblioteca alcanzado. Se conserva el índice.')
         return
     usage = Counter()
     errors = Counter()
@@ -265,9 +272,14 @@ def run(config):
         validate(pending)
         seen.update(ids)
         if not is_upload:
-            oldids=pl[pid].get('ids',[]) if tok else []
+            # Conservar una lista ya publicada durante un repaso de varias rondas.
+            oldids=rec.get('workingIds',pl[pid].get('ids',[])) if tok else []
             oldids.extend('yt_'+i for i in ids if i in items)
-            pl[pid].update(ids=oldids, complete=not bool(nxt),checkedAt=stamp)
+            if nxt and pl[pid].get('complete'):
+                rec['workingIds']=oldids
+            else:
+                rec.pop('workingIds',None)
+                pl[pid].update(ids=oldids, complete=not bool(nxt),checkedAt=stamp)
         elif not tok and ids:
             rec.update(latestId='yt_'+ids[0],latestDate=items.get(ids[0],{}).get('date',''))
         good(rec)
@@ -320,15 +332,21 @@ def run(config):
         rec=refs.get(upl,{})
         reports.append(dict(id=sid,**{k:c.get(k,'') for k in ['title','handle','channelId','source','lastSuccess','failures']},
                             latestId=rec.get('latestId',''),latestDate=rec.get('latestDate',''),
-                            uploadsComplete=rec.get('complete',False),page=rec.get('page',0),pending=bool(rec.get('cursor')),
+                            uploadsComplete=rec.get('complete',False),page=rec.get('page',0),pending=not bool(rec.get('complete')),
                             status='error' if c.get('failures') or rec.get('failures') else 'ok'))
     finished=clock()
     end=iso(finished)
     types=Counter(x['type'] for x in items.values())
+    expected=next_target(dt.datetime.fromtimestamp(ms(previous)//1000,UTC)) if previous else None
+    late=max(0,int((started-expected).total_seconds())) if expected else None
+    if late and late>300:
+        print('::warning::La biblioteca se ha comprobado',late,'segundos después de la primera hora prevista.')
+    if errors:
+        print('::warning::Se han registrado incidencias pendientes de revisión en las fuentes.')
     info=dict(checkedAt=end,startedAt=stamp,finishedAt=end,seconds=round(time.monotonic()-begin,2),
               event=os.getenv('GITHUB_EVENT_NAME','local'),intervalSeconds=SLOT,previous=previous,
-              delaySeconds=max(0,epoch-ms(previous)//1000-SLOT) if previous else None,
-              nextTarget=iso(finished+dt.timedelta(seconds=SLOT)),requests=sum(usage.values()),requestsByMethod=usage,
+              expected=iso(expected) if expected else None, delaySeconds=late,
+              nextTarget=iso(next_target(finished)),requests=sum(usage.values()),requestsByMethod=usage,
               quotaBudget=MAX_DAY,spent=before+sum(usage.values()),quotaDay=day,errors=errors,
               checked=len(returned),discovered=len(seen),incorporated=len(set(items)-initial),
               duplicatesAvoided=max(0,sum(len(l['ids']) for l in pl.values())-len(set(i for l in pl.values() for i in l['ids']))),
@@ -337,7 +355,7 @@ def run(config):
               baseline=len(target),baselineChecked=sum(i in statuses for i in target))
     out=dict(updatedAt=end,playlists=sorted(pl.values(),key=lambda v:v['date'],reverse=True),
              items=sorted(items.values(),key=lambda v:v['date'],reverse=True),stats=info,sources=reports)
-    working=dict(day=day,spent=info['spent'],finishedAt=end,channels={k:v for k,v in channels.items() if k in allowed},
+    working=dict(day=day,spent=info['spent'],finishedAt=end,round=prior_run+1,channels={k:v for k,v in channels.items() if k in allowed},
                  lists=refs,checked={i:x for i,x in checked.items() if (i in items or 'yt_'+i in baseline) and epoch-x<MAX_AGE},
                  classification={i:r for i,r in statuses.items() if 'yt_'+i in baseline})
     audit=dict(stats=info,sources=reports,results=[dict(id='yt_'+i,status=statuses.get(i,'pending'),
