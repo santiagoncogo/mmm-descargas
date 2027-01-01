@@ -1,0 +1,83 @@
+name: Preparar borrador de MMM Guinea Ecuatorial 1.6.33
+on:
+  push:
+    branches: ['publicaciones/verificar-v1.6.33']
+    paths: ['.github/workflows/publicar1633.yml']
+permissions: {}
+concurrency:
+  group: distribucion-publica-mmm-1633
+  cancel-in-progress: false
+jobs:
+  entrega:
+    if: github.repository == 'santiagoncogo/mmm-descargas' && github.event.repository.private == false && github.ref == 'refs/heads/publicaciones/verificar-v1.6.33'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_REPO: santiagoncogo/mmm-descargas
+      GH_TOKEN: ${{ github.token }}
+      TAG: v1.6.33
+    steps:
+      - name: Cotejar versiones e integridad de los dos paquetes de distribución
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO" --jq .id)" = 1517960706
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.6.32
+          if gh release view "$TAG" >/dev/null 2>&1; then echo 'La versión ya existe';exit 1;fi
+          mkdir anterior final
+          gh release download v1.6.32 --dir anterior --pattern '*.apk'
+          python3 - <<'PYJOB'
+          from pathlib import Path as P
+          import subprocess as sp,hashlib,base64,json
+          def sha(f):return hashlib.file_digest(f.open('rb'),'sha256').hexdigest()
+          for spec in [{"nombre": "MMM-Guinea-Ecuatorial-Android.apk", "old": "e49057e3117f375d2cbd34a1fdbfcf21b375dd57178cd4e7c6e65d8fed7c660a", "size": 103472649, "sha": "2e1eb41f4880b96359a9d5f4c89fdd172d2225931ce0d544f3cace79df9599a9", "patch": "31de68e3a60d5338bde9595c3a54ba5b789f9e223f0a54e712eb533a3f7ca72e", "pieces": ["3cd7cdb4d9cb22d97693055ff72ca476066c2e9e", "65aa8353a3ede87d6ace9bb2eebf995173794126"], "id": "android"}, {"nombre": "MMM-Guinea-Ecuatorial-Google-TV.apk", "old": "011ebd3c77f366e0e5cf95cbe8e835da418d19c208534b7bd7fdafdcc59a0216", "size": 103472853, "sha": "00a7a7da349ce27345093c653e0d95f1bc9ca424588abc94b31ed6808dcace4f", "patch": "135c15a0312e6f7bc776ff8d381c9774a7cc4c76df16fd824ae1bdd6c3de7a1a", "pieces": ["8813c33c7910d8168d9b65133f5fe164b6aa4829", "9f5a4e080d98d59826cd20944583366dcdd87f03"], "id": "tv"}]:
+              old=P('anterior')/spec['nombre']
+              assert sha(old)==spec['old']
+              patch=P(spec['id']+'.zst')
+              with patch.open('wb') as fd:
+                  for blob in spec['pieces']:
+                      result=json.loads(sp.check_output(['gh','api','repos/santiagoncogo/mmm-descargas/git/blobs/'+blob]))
+                      assert result['sha']==blob and result['encoding']=='base64'
+                      fd.write(base64.b64decode(result['content']))
+              assert sha(patch)==spec['patch']
+              new=P('final')/spec['nombre']
+              sp.run(['zstd','-dq','--long=31','--patch-from='+str(old),patch,'-o',new],check=True)
+              assert new.stat().st_size==spec['size'] and sha(new)==spec['sha']
+              with P('SHA256.txt').open('a') as log:print(spec['sha']+'  '+new.name,file=log)
+          PYJOB
+          test "$(ls -1 final/ |wc -l)" = 2
+          (cd final && sha256sum -c ../SHA256.txt)
+          for apk in final/*.apk; do
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" >cert.txt
+            grep -Fx 'Signer #1 certificate SHA-256 digest: 707dfaeca928f54740ec33b34892e4108432984934e39594e1e7b199985ece6a' cert.txt
+            "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" >info.txt
+            grep -F "package: name='gq.mmm.portal' versionCode='10633' versionName='1.6.33'" info.txt
+          done
+          grep -F 'leanback-launchable-activity' info.txt
+      - name: Comprobar borrador y conservar en borrador los archivos verificados
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >notas.md <<'NOTAS'
+          ## MMM Guinea Ecuatorial 1.6.33
+          
+          Actualización recomendada de Android, Android TV y Google TV. Conserva los datos y la identidad de la aplicación. Incluye la barra de Malabo, el selector de directos, la ficha de musicales, los controles multimedia y el pie institucional. Las señales de Bethel internacional se abren en el proveedor oficial. La señal propia de Tx sigue en pruebas.
+          
+          Código 10633 · 1 de enero de 2027
+          
+          **Móviles y tabletas Android** · MMM-Guinea-Ecuatorial-Android.apk · 103472649 bytes
+          
+          SHA-256 `2e1eb41f4880b96359a9d5f4c89fdd172d2225931ce0d544f3cace79df9599a9`
+          
+          **Android TV y Google TV** · MMM-Guinea-Ecuatorial-Google-TV.apk · 103472853 bytes
+          
+          SHA-256 `00a7a7da349ce27345093c653e0d95f1bc9ca424588abc94b31ed6808dcace4f`
+          NOTAS
+          gh release create "$TAG" final/MMM-Guinea-Ecuatorial-{Android.apk,Google-TV.apk} --draft --title 'MMM Guinea Ecuatorial 1.6.33' --notes-file notas.md --target main
+          gh release view "$TAG" --json isDraft,assets | jq -e '.isDraft and (.assets|length)==2'
+          gh release download "$TAG" --dir revision
+          (cd revision && sha256sum -c ../SHA256.txt)
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.6.32
+          echo 'Borrador cotejado'
