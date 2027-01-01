@@ -1,4 +1,4 @@
-name: Comprobar revisión R2 en el borrador de MMM Guinea Ecuatorial 1.6.33
+name: Verificar y publicar MMM Guinea Ecuatorial 1.6.33
 on:
   push:
     branches: ['publicaciones/verificar-v1.6.33']
@@ -19,70 +19,40 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: v1.6.33
     steps:
-      - name: Cotejar versiones e integridad de los dos paquetes de distribución
+      - name: Volver a verificar el borrador de la versión 1.6.33
         shell: bash
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GH_REPO" --jq .id)" = 1517960706
           test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.6.32
-          gh release view "$TAG" --json isDraft,assets,tagName | jq -e '.isDraft and .tagName=="v1.6.33" and (.assets|length)==2'
-          gh release download "$TAG" --dir inicial
-          echo '2e1eb41f4880b96359a9d5f4c89fdd172d2225931ce0d544f3cace79df9599a9  inicial/MMM-Guinea-Ecuatorial-Android.apk' | sha256sum -c -
-          echo '00a7a7da349ce27345093c653e0d95f1bc9ca424588abc94b31ed6808dcace4f  inicial/MMM-Guinea-Ecuatorial-Google-TV.apk' | sha256sum -c -
-          mkdir anterior final
-          gh release download v1.6.32 --dir anterior --pattern '*.apk'
-          python3 - <<'PYJOB'
-          from pathlib import Path as P
-          import subprocess as sp,hashlib,base64,json
-          def sha(f):return hashlib.file_digest(f.open('rb'),'sha256').hexdigest()
-          for spec in [{"nombre": "MMM-Guinea-Ecuatorial-Android.apk", "old": "e49057e3117f375d2cbd34a1fdbfcf21b375dd57178cd4e7c6e65d8fed7c660a", "size": 103472649, "sha": "df613252102c6b96c5b15030049d22e902611a5c534969a736190c93b3984c9f", "patch": "5772003b18a2528e30d1007de205ae93d7297e54a0ada9555880bb097f9a415b", "pieces": ["376212569531ce5a5f7337b2b3f725398703b243", "990cc3477fa6b1961bcbd2a78e31e36e14c5da51"], "id": "android"}, {"nombre": "MMM-Guinea-Ecuatorial-Google-TV.apk", "old": "011ebd3c77f366e0e5cf95cbe8e835da418d19c208534b7bd7fdafdcc59a0216", "size": 103472853, "sha": "836c400f484797bf39a3b260650d2bddcad0bfc40699fd29955179deb5ea023f", "patch": "d7c14ada4648fb66ebe6df283ded932fc61804dab434a0c9a81a182d7efca049", "pieces": ["f34cb6f785ea006d12465bd5dcc488c9e200e221", "48a705e0fc7839fddd26b133929ab53fd1b29a78"], "id": "tv"}]:
-              old=P('anterior')/spec['nombre']
-              assert sha(old)==spec['old']
-              patch=P(spec['id']+'.zst')
-              with patch.open('wb') as fd:
-                  for blob in spec['pieces']:
-                      result=json.loads(sp.check_output(['gh','api','repos/santiagoncogo/mmm-descargas/git/blobs/'+blob]))
-                      assert result['sha']==blob and result['encoding']=='base64'
-                      fd.write(base64.b64decode(result['content']))
-              assert sha(patch)==spec['patch']
-              new=P('final')/spec['nombre']
-              sp.run(['zstd','-dq','--long=31','--patch-from='+str(old),patch,'-o',new],check=True)
-              assert new.stat().st_size==spec['size'] and sha(new)==spec['sha']
-              with P('SHA256.txt').open('a') as log:print(spec['sha']+'  '+new.name,file=log)
-          PYJOB
-          test "$(ls -1 final/ |wc -l)" = 2
+          gh release view "$TAG" --json isDraft,isPrerelease,tagName,assets | jq -e '.isDraft and (.isPrerelease|not) and .tagName=="v1.6.33" and (.assets|length)==2'
+          cat >SHA256.txt <<'FIN'
+          df613252102c6b96c5b15030049d22e902611a5c534969a736190c93b3984c9f  MMM-Guinea-Ecuatorial-Android.apk
+          836c400f484797bf39a3b260650d2bddcad0bfc40699fd29955179deb5ea023f  MMM-Guinea-Ecuatorial-Google-TV.apk
+          FIN
+          gh release download "$TAG" --dir final
           (cd final && sha256sum -c ../SHA256.txt)
-          for apk in final/*.apk; do
+          for apk in final/*.apk;do
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" >cert.txt
             grep -Fx 'Signer #1 certificate SHA-256 digest: 707dfaeca928f54740ec33b34892e4108432984934e39594e1e7b199985ece6a' cert.txt
             "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" >info.txt
             grep -F "package: name='gq.mmm.portal' versionCode='10633' versionName='1.6.33'" info.txt
           done
           grep -F 'leanback-launchable-activity' info.txt
-      - name: Comprobar borrador y conservar en borrador los archivos verificados
+      - name: Publicar los dos instaladores cotejados
         shell: bash
         run: |
           set -euo pipefail
-          cat >notas.md <<'NOTAS'
-          ## MMM Guinea Ecuatorial 1.6.33
-          
-          Actualización recomendada de Android, Android TV y Google TV. Conserva los datos y la identidad de la aplicación. Incluye la barra de Malabo, el selector de directos, la ficha de musicales, los controles multimedia y el pie institucional. Las señales de Bethel internacional se abren en el proveedor oficial. La señal propia de Tx sigue en pruebas.
-          
-          Revisión de audio R2 · Código 10633 · 1 de enero de 2027
-          
-          **Móviles y tabletas Android** · MMM-Guinea-Ecuatorial-Android.apk · 103472649 bytes
-          
-          SHA-256 `df613252102c6b96c5b15030049d22e902611a5c534969a736190c93b3984c9f`
-          
-          **Android TV y Google TV** · MMM-Guinea-Ecuatorial-Google-TV.apk · 103472853 bytes
-          
-          SHA-256 `836c400f484797bf39a3b260650d2bddcad0bfc40699fd29955179deb5ea023f`
-          NOTAS
-          gh release view "$TAG" --json isDraft,assets | jq -e '.isDraft and (.assets|length)==2'
-          gh release upload "$TAG" final/MMM-Guinea-Ecuatorial-{Android.apk,Google-TV.apk} --clobber
-          gh release edit "$TAG" --notes-file notas.md --draft=true
-          gh release view "$TAG" --json isDraft,assets | jq -e '.isDraft and (.assets|length)==2'
-          gh release download "$TAG" --dir revision
-          (cd revision && sha256sum -c ../SHA256.txt)
           test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.6.32
-          echo 'Borrador cotejado'
+          gh release edit "$TAG" --draft=false --latest
+      - name: Comprobar las dos descargas públicas desde GitHub Releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir control
+          for f in final/*;do
+            file=$(basename "$f")
+            curl --retry 4 --retry-all-errors -fsSL "https://github.com/$GH_REPO/releases/download/$TAG/$file" -o "control/$file"
+          done
+          (cd control && sha256sum -c ../SHA256.txt)
+          gh api "repos/$GH_REPO/releases/latest" | jq -e '.tag_name=="v1.6.33" and (.draft|not) and (.prerelease|not) and (.assets|length)==2'
