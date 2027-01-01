@@ -1,0 +1,49 @@
+name: Biblioteca de predicaciones y listas públicas
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */4 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/biblioteca29.yml','servicio/biblioteca29.py','servicio/monitor25.json']
+permissions:
+  contents: write
+concurrency:
+  group: biblioteca-29
+  cancel-in-progress: false
+jobs:
+  verificar:
+    if: github.repository == 'santiagoncogo/mmm-descargas' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            servicio
+      - name: Validar canales, metadatos y listas sin descargar medios
+        env:
+          MMM_DIRECTOS_CONFIG: ${{ secrets.MMM_DIRECTOS_CONFIG }}
+        run: |
+          set -euo pipefail
+          timeout 500s python3.12 -E -s -B servicio/biblioteca29.py
+      - name: Publicar los índices validados y guardar el progreso
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'santiagoncogo/mmm-descargas'
+          for f in biblioteca29.json estadoBiblioteca29.json auditoria29.json; do
+            test -s "$f"
+            git add -- "$f"
+          done
+          if ! git diff --cached --quiet; then
+            git -c user.name='MMM Biblioteca' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Actualizar metadatos públicos y orden de los episodios'
+            for intento in 1 2 3; do
+              git -c credential.helper= -c 'credential.helper=!gh auth git-credential' pull --rebase origin main
+              if git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main; then exit 0; fi
+              sleep "$((intento*4))"
+            done
+            exit 1
+          fi
